@@ -33,7 +33,7 @@ Der offene Draft [BeeKeeper3000 PR #165](https://github.com/simonthomas-ai/BeeKe
 **Upgrade-Risiko:** Vor der Shadow-only-Sperre für lokale Medien am 27.11.2026 konnten ältere lokale Medienimporte unmarkierte Metadaten in dieselbe SQLite-Outbox schreiben. Ein alter Datensatz ohne `origin` lässt sich deshalb nicht sicher als Kamera- oder Medienereignis zuordnen. Die neue Outbox-Migration weist solche Zeilen zurück, ändert die Payload nicht und startet fail-closed. Vor einem Upgrade die Station geordnet stoppen, eine konsistente Sicherung erstellen und ausschließlich diese Kopie read-only prüfen:
 
 ```powershell
-python -m camera.audit_outbox_origins --database <pfad-zur-gestoppten-sicherung>
+python -m camera.audit_outbox_origins --database "<pfad-zur-gestoppten-sicherung>"
 ```
 
 Der Preflight gibt nur aggregierte Zähler aus und migriert, repariert oder klassifiziert keine Ereignisse. Bei `legacy_missing_origin > 0` oder einem Auditfehler Upgrade stoppen; keine automatische Ergänzung von `origin=camera` und keine manuelle Änderung an der Produktionsdatenbank. `origin` bleibt clientgeliefertes Routing-Metadatum, keine kryptografische Producer-Attestierung. Bereits in Main gespeicherte Legacy-Ereignisse mit früher automatisch ergänztem Wert `camera` sind nicht rückwirkend verifizierbar.
