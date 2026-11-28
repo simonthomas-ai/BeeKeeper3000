@@ -132,7 +132,7 @@ def backup(source: str | Path, destination: str | Path) -> Path:
 
 
 def restore(source: str | Path, destination: str | Path) -> Path:
-    src = Path(source).expanduser().resolve(strict=True)
+    src = _existing_regular_file(source)
     dst = _new_destination(destination)
     if src == dst or dst.exists():
         raise OutboxBackupError("restore destination must be a new file")
