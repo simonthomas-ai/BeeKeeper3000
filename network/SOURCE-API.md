@@ -40,7 +40,7 @@ Der Dienst bindet ausschließlich an `127.0.0.1:8787`. Den HTTP-Port **nicht öf
 
 ## Datenbankpfad-Sicherheit
 
-Der Quelljournal-Speicher weist symbolische Links und unterstützte Verzeichnis-Junctions in jedem Bestandteil des Datenbankpfads zurück. Verwende deshalb einen direkten absoluten Pfad zu einem realen Verzeichnis und keinen Symlink-Alias oder symlinkbasierten Mount. Die Prüfung erfolgt vor und nach dem Anlegen des Elternverzeichnisses. Sie ist zusätzliche Pfadhärtung, ersetzt aber weder private Verzeichnisrechte noch Schutz vor jeder denkbaren gleichzeitigen Dateisystemänderung oder Hardlink-Konstellation.
+Der Quelljournal-Speicher weist symbolische Links und unterstützte Verzeichnis-Junctions in jedem Bestandteil des Datenbankpfads sowie bei den SQLite-`-wal`-, `-shm`- und `-journal`-Sidecars zurück. Die Pfade werden vor und nach dem Anlegen des Elternverzeichnisses sowie vor und nach jedem Datenbank-Öffnen geprüft. Verwende deshalb einen direkten absoluten Pfad zu einem realen Verzeichnis und keinen Symlink-Alias oder symlinkbasierten Mount. Sie ist zusätzliche Pfadhärtung, ersetzt aber weder private Verzeichnisrechte noch Schutz vor jeder denkbaren gleichzeitigen Dateisystemänderung oder Hardlink-Konstellation.
 
 Unter POSIX muss das Datenverzeichnis weiterhin dem Dienstkonto gehören und Modus 0700 besitzen. Unter Windows müssen NTFS-ACLs für das Dienstkonto ausdrücklich gesetzt werden. Bei Installationen mit absichtlich symlinkbasierten Datenpfaden muss vor dem Start ein realer, nicht verlinkter Zielpfad konfiguriert werden.
 
