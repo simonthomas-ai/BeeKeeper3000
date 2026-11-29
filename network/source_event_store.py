@@ -52,6 +52,21 @@ def _reject_link_components(path: str | Path) -> Path:
     return absolute
 
 
+def _reject_unsafe_existing_file(path: str | Path) -> None:
+    """Reject special files and hard links before SQLite can modify them."""
+    candidate = Path(path)
+    try:
+        details = candidate.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ValueError("database files could not be inspected safely") from exc
+    if not stat.S_ISREG(details.st_mode):
+        raise ValueError("database files and SQLite sidecars must be regular files")
+    if details.st_nlink != 1:
+        raise ValueError("database files and SQLite sidecars must not be hard-linked")
+
+
 class SQLiteSourceEventStore:
     """Append-only source journal. Never evicts unforwarded events to make space."""
 
@@ -88,7 +103,8 @@ class SQLiteSourceEventStore:
             self.path + "-journal",
         )
         for name in names:
-            _reject_link_components(name)
+            candidate = _reject_link_components(name)
+            _reject_unsafe_existing_file(candidate)
         if os.name != "posix":
             return
         parent = Path(self.path).parent
