@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,6 +53,30 @@ class SourceStorePathSafetyTests(unittest.TestCase):
             SQLiteSourceEventStore(str(linked_parent / "source.sqlite3"))
 
         self.assertFalse((real_parent / "source.sqlite3").exists())
+
+    def test_rejects_junctioned_parent_directory_on_windows(self):
+        if os.name != "nt":
+            self.skipTest("Windows junction semantics are platform-specific")
+        real_parent = self.root / "junction-target"
+        real_parent.mkdir()
+        junction = self.root / "junction-parent"
+        command = f'mklink /J "{junction}" "{real_parent}"'
+        result = subprocess.run(
+            ["cmd.exe", "/c", command],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            self.skipTest("Windows junction creation is unavailable")
+        try:
+            with self.assertRaisesRegex(
+                ValueError, "must not traverse symbolic links or junctions"
+            ):
+                SQLiteSourceEventStore(str(junction / "source.sqlite3"))
+            self.assertFalse((real_parent / "source.sqlite3").exists())
+        finally:
+            os.rmdir(junction)
 
 
 if __name__ == "__main__":
