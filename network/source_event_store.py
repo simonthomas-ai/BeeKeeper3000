@@ -78,8 +78,18 @@ class SQLiteSourceEventStore:
         self._secure_files()
 
     def _secure_files(self, check_directory=False):
+        # Validate the database path and every SQLite sidecar on all platforms.
+        # Windows additionally requires explicit NTFS ACLs; this check does not
+        # replace those ACLs.
+        names = (
+            self.path,
+            self.path + "-wal",
+            self.path + "-shm",
+            self.path + "-journal",
+        )
+        for name in names:
+            _reject_link_components(name)
         if os.name != "posix":
-            # Windows service installations must configure NTFS ACLs explicitly.
             return
         parent = Path(self.path).parent
         if check_directory:
@@ -88,7 +98,7 @@ class SQLiteSourceEventStore:
                 raise PermissionError("source database directory must belong to the service account")
             if stat.S_IMODE(details.st_mode) & 0o077:
                 raise PermissionError("source database directory must be private (mode 0700)")
-        for name in (self.path, self.path + "-wal", self.path + "-shm"):
+        for name in names:
             try:
                 os.chmod(name, 0o600)
             except FileNotFoundError:
@@ -96,8 +106,12 @@ class SQLiteSourceEventStore:
 
     @contextmanager
     def _db(self):
+        # Constructor-only validation is insufficient: a path or sidecar could
+        # be replaced while the service is running. Check before SQLite opens it.
+        self._secure_files()
         db = sqlite3.connect(self.path, timeout=5)
         try:
+            # Re-check after open and before issuing SQL, including WAL/SHM paths.
             self._secure_files()
             db.execute("PRAGMA busy_timeout=5000")
             db.execute("PRAGMA foreign_keys=ON")
