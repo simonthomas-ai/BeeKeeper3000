@@ -1,3 +1,4 @@
+import os
 import stat
 import tempfile
 import unittest
@@ -153,7 +154,7 @@ class OutboxTests(unittest.TestCase):
             except (OSError, NotImplementedError) as exc:
                 self.skipTest(f"symlink creation is unavailable: {exc}")
 
-            if __import__("os").name == "posix":
+            if os.name == "posix":
                 target_dir.chmod(0o755)
             before_mode = stat.S_IMODE(target_dir.stat().st_mode)
             with self.assertRaisesRegex(ValueError, "symbolic links or junctions"):
