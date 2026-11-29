@@ -79,5 +79,38 @@ class SourceStorePathSafetyTests(unittest.TestCase):
             os.rmdir(junction)
 
 
+    def test_rejects_database_symlink_swapped_after_initialization(self):
+        database = self.root / "source.sqlite3"
+        store = SQLiteSourceEventStore(str(database))
+        target = self.root / "preserve-after-swap.bin"
+        target.write_bytes(b"preserve-this-file")
+        database.unlink()
+        self._symlink(target, database)
+
+        with self.assertRaisesRegex(
+            ValueError, "must not traverse symbolic links or junctions"
+        ):
+            store.start_sequence()
+
+        self.assertEqual(target.read_bytes(), b"preserve-this-file")
+
+    def test_rejects_symlinked_sqlite_sidecars_without_touching_targets(self):
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(sidecar=suffix):
+                database = self.root / f"source{suffix.replace('-', '_')}.sqlite3"
+                store = SQLiteSourceEventStore(str(database))
+                target = self.root / f"preserve{suffix.replace('-', '_')}.bin"
+                target.write_bytes(b"preserve-this-file")
+                sidecar = Path(store.path + suffix)
+                self._symlink(target, sidecar)
+
+                with self.assertRaisesRegex(
+                    ValueError, "must not traverse symbolic links or junctions"
+                ):
+                    store.start_sequence()
+
+                self.assertEqual(target.read_bytes(), b"preserve-this-file")
+                sidecar.unlink()
+
 if __name__ == "__main__":
     unittest.main()
