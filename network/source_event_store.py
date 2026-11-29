@@ -31,6 +31,27 @@ class SourceDeletedError(SourceStoreError):
     """A source event ID was previously erased and cannot be replayed."""
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Return whether a path component is a symlink or supported junction."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        return bool(is_junction()) if callable(is_junction) else False
+    except OSError as exc:
+        raise ValueError("database path components could not be inspected") from exc
+
+
+def _reject_link_components(path: str | Path) -> Path:
+    """Reject symlink/junction components without resolving through them."""
+    candidate = Path(path).expanduser()
+    absolute = Path(os.path.abspath(os.fspath(candidate)))
+    for component in (absolute, *absolute.parents):
+        if _is_link_or_junction(component):
+            raise ValueError("database path must not traverse symbolic links or junctions")
+    return absolute
+
+
 class SQLiteSourceEventStore:
     """Append-only source journal. Never evicts unforwarded events to make space."""
 
@@ -41,8 +62,14 @@ class SQLiteSourceEventStore:
             raise ValueError("retention_days must be between 1 and 3650")
         if type(max_rows) is not int or not 100 <= max_rows <= 5_000_000:
             raise ValueError("max_rows must be between 100 and 5000000")
-        target = Path(path).expanduser().resolve()
+        candidate = Path(path).expanduser()
+        # Keep the lexical absolute path: resolve() would follow a symlink
+        # before it could be rejected.
+        target = Path(os.path.abspath(os.fspath(candidate)))
+        _reject_link_components(target)
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Re-check after directory creation in case a path component changed.
+        target = _reject_link_components(target)
         self.path = str(target)
         self.retention_days = retention_days
         self.max_rows = max_rows
