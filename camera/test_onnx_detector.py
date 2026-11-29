@@ -106,6 +106,15 @@ class OnnxDetectorTests(unittest.TestCase):
         with self.assertRaises(DetectorError):
             detector.detect(np.zeros((100, 100, 3), dtype=np.uint8))
 
+    def test_matrix6_rejects_raw_yolov8_tensor_shape(self):
+        # The Hornet3000 candidate emits raw [1, 9, 8400] logits without NMS.
+        # It must never be accepted as BeeKeeper's post-NMS matrix6 contract.
+        detector, _ = self.make_detector({
+            "output0": np.zeros((1, 9, 8400), dtype=np.float32)
+        }, matrix=True)
+        with self.assertRaisesRegex(DetectorError, "matrix6 detections output must have shape"):
+            detector.detect(np.zeros((100, 100, 3), dtype=np.uint8))
+
     def test_rejects_graph_input_name_mismatch(self):
         with self.assertRaises(DetectorError):
             self.make_detector({
