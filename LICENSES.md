@@ -32,3 +32,22 @@ The repository-level AGPL declaration and model metadata are useful source evide
 The former workflow `.github/workflows/waspinator-weight-sha256.yml` was removed because run [#45893210187](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/45893210187) fetched the pinned 9,602,112-byte upstream weight file to calculate SHA-256. The runner did not load, execute, convert, train, install, activate or redistribute it; only a 658-byte checksum report was uploaded as artifact [#15151838571](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/45893210187/artifacts/15151838571), expiring 2026-12-26. To avoid further retrieval of an unapproved external model, the replacement workflow `.github/workflows/waspinator-metadata-audit.yml` checks only the pinned commit, file path, declared byte count and Git blob ID through the GitHub metadata API. It does not fetch model bytes, compute SHA-256 or upload an artifact. The Git blob ID is not a SHA-256 digest and does not prove licensing, training-data provenance, class semantics, accuracy or field suitability. The candidate remains absent from production manifests and unavailable to runtime.
 
 **Status: rights and dataset provenance pending; no runtime approval; no field use.** Keep the model out of production manifests until the complete model and training-data rights chain, technical output contract, and independent field evaluation are separately reviewed.
+
+## Pinned model-candidate license-file evidence – 2026-11-29
+
+The following checks read only the upstream `LICENSE` text at the immutable revisions already recorded in `Beekeeper-Monitor/models/candidates.json`. No model weights, training images, datasets, or attribution archives were downloaded or executed.
+
+| Candidate repository | Pinned upstream revision | License-file blob | Observed repository license text |
+|---|---|---|---|
+| `vespCV/hornet3000` | `78f51980ee99e45748e78e54dd1312cff846a5ac` | `f288702d2fa16d3cdf0035b15a9fcbc552cd88e7` | GNU General Public License, version 3 |
+| `vespCV/vespcv` | `a14b2d356355aad48f36c336f7eaaf344ba9b09f` | `ae96c656a4fb986fc6279232d72988cf994ef64e` | GPL version 3 summary and full GPLv3 text |
+| `andrw3000/vespai` | `004f3d8930d19affd04f5d112224107c5d81eec4` | `ef34d794c6a7231258f9a3ea6f5e085061624657` | Repository declares CC BY-NC-SA 4.0; constituent model code is declared AGPL-3.0 |
+| `jodivaso/varrodetector` | `31c2cebd289ebfd558153d73ccc52c05f76067d8` | `0ad25db4bd1d86c452db3f9602ccdbe172438f52` | GNU Affero General Public License, version 3 |
+| `Gratheon/models-varroa-on-bee` | `ec7488ab85524a2ce897e16491ef5ab96c4bf06b` | `7017674cb951e24835a59b99278eb6fde76cc474` | GNU Affero General Public License, version 3 |
+
+**Interpretation boundary:** these are repository-level license-file observations only. They do not establish ownership of every file, licensing of model weights, training-image rights, image-by-image attribution, dataset redistribution rights, compatible downstream use, or runtime suitability. In particular, the CC BY-NC-SA declaration for `vespai` is a non-commercial restriction on the licensed material; do not treat that candidate as cleared for commercial use. AGPL/GPL obligations also require a separate distribution and network-use review.
+
+No candidate is promoted by this inventory. All six entries in the Monitor model catalog remain `rights_and_runtime_pending`; no weights or datasets are approved for download, execution, training, bundling, or field use on the basis of this check.
+
+Before any candidate can be considered, obtain and review the complete training-data provenance and attribution records, verify the rights of the actual weight file and all embedded/third-party assets, preserve required notices, and complete a separate legal and technical review.
+
