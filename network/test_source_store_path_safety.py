@@ -1,0 +1,58 @@
+"""Path-safety tests for the durable source journal."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from network.source_event_store import SQLiteSourceEventStore
+
+
+class SourceStorePathSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _symlink(self, target: Path, link: Path, *, directory: bool = False) -> None:
+        try:
+            os.symlink(
+                os.fspath(target),
+                os.fspath(link),
+                target_is_directory=directory,
+            )
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlink creation is unavailable: {type(exc).__name__}")
+
+    def test_rejects_symlinked_database_file_without_touching_target(self):
+        target = self.root / "real.sqlite3"
+        target.write_bytes(b"preserve-this-file")
+        alias = self.root / "alias.sqlite3"
+        self._symlink(target, alias)
+
+        with self.assertRaisesRegex(
+            ValueError, "must not traverse symbolic links or junctions"
+        ):
+            SQLiteSourceEventStore(str(alias))
+
+        self.assertEqual(target.read_bytes(), b"preserve-this-file")
+
+    def test_rejects_symlinked_parent_directory_before_creating_database(self):
+        real_parent = self.root / "real-parent"
+        real_parent.mkdir(mode=0o700)
+        linked_parent = self.root / "linked-parent"
+        self._symlink(real_parent, linked_parent, directory=True)
+
+        with self.assertRaisesRegex(
+            ValueError, "must not traverse symbolic links or junctions"
+        ):
+            SQLiteSourceEventStore(str(linked_parent / "source.sqlite3"))
+
+        self.assertFalse((real_parent / "source.sqlite3").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
