@@ -1,3 +1,5 @@
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -127,6 +129,39 @@ class OutboxTests(unittest.TestCase):
                     box.enqueue_if_due(event("bad-" + str(index)), cooldown_seconds=invalid)
             with self.assertRaises(ValueError):
                 box.enqueue_if_due(event("bad-clock"), cooldown_seconds=30, now_epoch=float("inf"))
+
+    def test_rejects_symlinked_outbox_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "target.sqlite3"
+            SQLiteOutbox(str(target))
+            link = root / "linked.sqlite3"
+            try:
+                link.symlink_to(target)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation is unavailable: {exc}")
+            with self.assertRaisesRegex(ValueError, "symbolic links or junctions"):
+                SQLiteOutbox(str(link))
+
+    def test_rejects_symlinked_outbox_parent_without_chmod_or_creation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_dir = root / "target"
+            target_dir.mkdir()
+            linked_dir = root / "linked"
+            try:
+                linked_dir.symlink_to(target_dir, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation is unavailable: {exc}")
+
+            if os.name == "posix":
+                target_dir.chmod(0o755)
+            before_mode = stat.S_IMODE(target_dir.stat().st_mode)
+            with self.assertRaisesRegex(ValueError, "symbolic links or junctions"):
+                SQLiteOutbox(str(linked_dir / "outbox.sqlite3"))
+
+            self.assertFalse((target_dir / "outbox.sqlite3").exists())
+            self.assertEqual(stat.S_IMODE(target_dir.stat().st_mode), before_mode)
 
 
 if __name__ == "__main__":
