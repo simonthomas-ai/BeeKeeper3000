@@ -62,7 +62,7 @@ The repository now includes a standalone authenticated SQLite source journal in 
 
 **Important integration boundary:** this source API is an independently runnable reference adapter. The complete inherited Hornet3000 1.6.0 C++ source tree is still not present in this repository, and no camera/model producer is automatically wired to POST events into this service. A trusted local producer must be configured before the bridge receives real detections. Do not treat the standalone API as a completed retrofit of the original C++ daemon.
 
-The bridge now defaults `BRIDGE_REQUIRE_CURSOR=true`; it fails closed rather than silently falling back to the lossy latest-100 mode. To test legacy compatibility only, an operator may explicitly set it to `false`, understanding that missed events cannot be recovered from a latest-only endpoint. Keep the default true for production deployments. Do not close issue #7 until the standalone service is deployed with the actual producer path and end-to-end acceptance tests have been completed.
+The bridge now defaults `BRIDGE_REQUIRE_CURSOR=true`; it fails closed rather than silently falling back to the lossy latest-100 mode. To test legacy compatibility only, an operator may explicitly set it to `false`, understanding that missed events cannot be recovered from a latest-only endpoint. Keep the default true for production deployments. The lossless cursor work tracked in issue #7 is closed, but the separate real camera/model producer integration remains open in [issue #172](https://github.com/simonthomas-ai/BeeKeeper3000/issues/172); do not treat the standalone source API or synthetic bridge tests as a completed retrofit of the inherited C++ daemon.
 
 ## Verification boundary
 
