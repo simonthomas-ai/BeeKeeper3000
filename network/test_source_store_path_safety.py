@@ -28,6 +28,60 @@ class SourceStorePathSafetyTests(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"symlink creation is unavailable: {type(exc).__name__}")
 
+    def _hardlink(self, target: Path, link: Path) -> None:
+        try:
+            os.link(os.fspath(target), os.fspath(link))
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"hard-link creation is unavailable: {type(exc).__name__}")
+
+    def test_rejects_hard_linked_database_file_without_touching_target(self):
+        target = self.root / "shared.sqlite3"
+        target.write_bytes(b"preserve-this-file")
+        alias = self.root / "alias.sqlite3"
+        self._hardlink(target, alias)
+
+        with self.assertRaisesRegex(ValueError, "must not be hard-linked"):
+            SQLiteSourceEventStore(str(alias))
+
+        self.assertEqual(target.read_bytes(), b"preserve-this-file")
+
+    def test_rejects_hard_linked_database_replacement_after_initialization(self):
+        database = self.root / "source.sqlite3"
+        store = SQLiteSourceEventStore(str(database))
+        target = self.root / "preserve-after-hardlink.bin"
+        target.write_bytes(b"preserve-this-file")
+        database.unlink()
+        self._hardlink(target, database)
+
+        with self.assertRaisesRegex(ValueError, "must not be hard-linked"):
+            store.start_sequence()
+
+        self.assertEqual(target.read_bytes(), b"preserve-this-file")
+
+    def test_rejects_hard_linked_sqlite_sidecars_without_touching_targets(self):
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(sidecar=suffix):
+                database = self.root / f"source{suffix.replace('-', '_')}.sqlite3"
+                store = SQLiteSourceEventStore(str(database))
+                target = self.root / f"preserve{suffix.replace('-', '_')}.bin"
+                target.write_bytes(b"preserve-this-file")
+                sidecar = Path(store.path + suffix)
+                self._hardlink(target, sidecar)
+
+                with self.assertRaisesRegex(ValueError, "must not be hard-linked"):
+                    store.start_sequence()
+
+                self.assertEqual(target.read_bytes(), b"preserve-this-file")
+                sidecar.unlink()
+
+    def test_rejects_non_regular_database_path(self):
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("FIFO creation is unavailable on this platform")
+        fifo = self.root / "source.sqlite3"
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(ValueError, "must be regular files"):
+            SQLiteSourceEventStore(str(fifo))
+
     def test_rejects_symlinked_database_file_without_touching_target(self):
         target = self.root / "real.sqlite3"
         target.write_bytes(b"preserve-this-file")
