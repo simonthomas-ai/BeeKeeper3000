@@ -28,14 +28,41 @@ _EVENT_ID = re.compile(r"^[\x21-\x7e]{1,128}$")
 _STATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Return whether a path component is a symlink or, where supported, junction."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        return bool(is_junction()) if callable(is_junction) else False
+    except OSError as exc:
+        raise ValueError("outbox path components could not be inspected") from exc
+
+
+def _reject_link_components(path: str | Path) -> Path:
+    """Normalize an outbox path lexically and reject linked path components.
+
+    Do not call Path.resolve() before this check: resolve() follows links and
+    hides the very path component that must be rejected.
+    """
+    candidate = Path(path).expanduser()
+    absolute = Path(os.path.abspath(os.fspath(candidate)))
+    for component in (absolute, *absolute.parents):
+        if _is_link_or_junction(component):
+            raise ValueError("outbox path must not traverse symbolic links or junctions")
+    return absolute
+
+
 class SQLiteOutbox:
     def __init__(self, path: str, *, max_rows: int = 10_000):
         if not isinstance(path, str) or not path.strip():
             raise ValueError("outbox database path is required")
         if type(max_rows) is not int or not 1 <= max_rows <= 1_000_000:
             raise ValueError("max_rows must be between 1 and 1000000")
-        target = Path(path).expanduser().resolve()
+        target = _reject_link_components(path)
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Re-check after directory creation and before SQLite opens the path.
+        target = _reject_link_components(target)
         self.path = str(target)
         self.max_rows = max_rows
         if os.name == "posix":
