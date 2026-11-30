@@ -137,6 +137,27 @@ Den Kameratest nach einem Frame beenden; den lokalen PWA-Webserver mit `Ctrl+C` 
 sudo systemctl stop beekeeper-bridge beekeeper-source-api beekeeper-monitor
 ```
 
+## Read-only SQLite-Pfadvorprüfung (Änderung in PR #184, noch nicht in Main)
+
+Der Draft PR #184 erweitert `scripts/station_doctor.py` um eine rein lesende Metadatenprüfung für die konfigurierten Datenbankpfade:
+
+- `HORNET3000_EVENT_DB`: Source-Journal.
+- `BEEKEEPER_CAMERA_OUTBOX`: Kamera-Outbox.
+- Vorhandene `-wal`, `-shm` und `-journal`-Dateien werden mitgeprüft.
+- Parent-Traversal, Symlinks/Junctions, Sonderdateien und Hardlinks werden abgewiesen.
+- POSIX: Das direkte Datenverzeichnis muss dem aktuellen Dienstkonto gehören und Modus 0700 haben; kein übergeordnetes Verzeichnis darf gruppen- oder weltbeschreibbar sein.
+- Windows: Der Check endet absichtlich mit FAIL, solange die NTFS-ACL nicht separat als Dienstkonto geprüft wurde. Die ACL wird nicht automatisch geändert.
+- Nicht gesetzte Umgebungsvariablen ergeben WARN; es wird kein Standardpfad geraten.
+- Der Doctor öffnet keine SQLite-Verbindung, liest keine Ereignisse und ändert weder Datenbank noch Berechtigungen. Die Ausgabe enthält keine konkreten Pfade.
+
+Aufruf nach Setzen beider Pfadvariablen in der lokalen Dienstkonto-Umgebung:
+
+```sh
+python3 scripts/station_doctor.py --no-model --json
+```
+
+Der Check ist keine WAL-/Checkpoint-Konsistenzprüfung, keine Backupprüfung und keine race-freie `openat/O_NOFOLLOW`-Garantie. Er ersetzt weder die geordnete Stationssicherung noch die manuelle Windows-ACL-Prüfung. Solange PR #184 nicht gemergt ist, steht diese Erweiterung nicht in BeeKeeper3000-Main zur Verfügung.
+
 ## Was weiterhin blockiert ist
 
 - Automatische Detektion und jede Qualitätsaussage bleiben blockiert: kein lokales, freigegebenes und kompatibilitätsgeprüftes ONNX-Modell, keine belegte vollständige Rechtekette/fachliche Freigabe des externen Kandidaten, kein unabhängiger BeeKeeper-Holdoutbestand und keine gemessenen Kennzahlen.
