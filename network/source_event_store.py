@@ -154,6 +154,9 @@ class SQLiteSourceEventStore:
             event = validate_source_event(value)
         except SourceEventError:
             raise
+        # This marker is generated only at the API storage boundary. The shared
+        # validator is also used by local import tools and must not add server metadata.
+        event["origin_explicit"] = "origin" in value
         canonical = json.dumps(
             event, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
         )
@@ -173,6 +176,30 @@ class SQLiteSourceEventStore:
             ).fetchone()
             if existing is not None:
                 if existing[0] != digest or existing[2] != canonical:
+                    # Preserve idempotency for records written before the
+                    # origin_explicit marker existed. Return the original row
+                    # unchanged so the bridge can quarantine it; never upgrade
+                    # an old inferred origin merely because a retry is explicit.
+                    try:
+                        previous_event = json.loads(existing[2])
+                    except (TypeError, ValueError):
+                        previous_event = None
+                    candidate = {key: item for key, item in event.items() if key != "origin_explicit"}
+                    candidate_keys = set(candidate)
+                    legacy_shapes = (candidate_keys, candidate_keys - {"origin"})
+                    if (
+                        isinstance(previous_event, dict)
+                        and set(previous_event) in legacy_shapes
+                        and all(
+                            previous_event.get(key) == candidate.get(key)
+                            for key in candidate_keys if key != "origin"
+                        )
+                        and (
+                            "origin" not in previous_event
+                            or previous_event.get("origin") == candidate.get("origin")
+                        )
+                    ):
+                        return {"sequence": existing[1], "event": previous_event}, False
                     raise SourceConflictError("source event ID was reused with different content")
                 return {"sequence": existing[1], "event": event}, False
 
