@@ -37,6 +37,12 @@ python -m network.source_api
 
 Der Dienst bindet ausschließlich an `127.0.0.1:8787`. Den HTTP-Port **nicht öffentlich freigeben**. Fernzugriff erfordert ein separat geprüftes, authentifiziertes VPN-/TLS-Gateway. Schlüssel, Datenbankdateien, Kameramaterial und GPS-Bewegungsdaten niemals in Git speichern.
 
+## Datenbankpfad-Sicherheit
+
+Der Quelljournal-Speicher weist symbolische Links und unterstützte Verzeichnis-Junctions in jedem Bestandteil des Datenbankpfads sowie bei den SQLite-`-wal`-, `-shm`- und `-journal`-Sidecars zurück. Vorhandene Datenbank- und Sidecar-Dateien müssen reguläre Dateien mit genau einem Hardlink sein; Sonderdateien und Hardlinks werden fail-closed abgewiesen. Die Pfade werden vor und nach dem Anlegen des Elternverzeichnisses sowie vor und nach jedem Datenbank-Öffnen geprüft. Verwende einen direkten absoluten Pfad zu einem realen Verzeichnis und keinen Symlink-Alias oder symlinkbasierten Mount.
+
+Unter POSIX muss das Datenverzeichnis dem Dienstkonto gehören und Modus 0700 besitzen; Datenbankdateien und Sidecars erhalten Modus 0600. Unter Windows müssen NTFS-ACLs für das Dienstkonto ausdrücklich gesetzt werden. Diese Prüfungen reduzieren unbeabsichtigte Datei-Umleitungen, sind aber keine race-freie `openat`/`O_NOFOLLOW`-Garantie gegen einen Prozess, der gleichzeitig Schreibzugriff auf das Datenverzeichnis besitzt. Das Datenverzeichnis darf deshalb nicht für nicht vertrauenswürdige lokale Benutzer beschreibbar sein.
+
 ## API-Vertrag
 Jede Anfrage muss den Header `X-API-Key` enthalten.
 
@@ -66,7 +72,7 @@ Ein eigenständiger Ereignislieferant bzw. Erkennungsprozess muss weiterhin zul�
 
 ```sh
 python -m unittest network.test_source_api -v
-python -m unittest network.test_source_api network.test_triangulation -v
+python -m unittest network.test_source_api network.test_source_store_path_safety network.test_triangulation -v
 ```
 
 Die Tests decken Paginierung mit 250 Ereignissen, Neustart/Fortsetzung, manipulierte oder veraltete Cursor, Aufbewahrung, Duplikate, Kapazitätsgrenzen, Authentifizierung und Ablehnung privater Datenfelder ab. Es sind **Softwaretests**, keine Nachweise für Funkreichweite oder Feldtauglichkeit.
