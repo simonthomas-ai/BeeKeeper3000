@@ -111,9 +111,12 @@ class SQLiteOutbox:
     @staticmethod
     def _canonical_event(event: dict) -> tuple[str, str]:
         if not isinstance(event, dict) or set(event) != {
-            "id", "observed_at", "station_id", "species", "confidence", "prey_detected"
+            "id", "observed_at", "station_id", "species", "confidence",
+            "prey_detected", "origin",
         }:
-            raise ValueError("outbox accepts only the strict source event schema")
+            raise ValueError("outbox accepts only the strict camera source event schema")
+        if event.get("origin") != "camera":
+            raise ValueError("camera outbox accepts only explicit origin=camera")
         canonical = json.dumps(
             event, ensure_ascii=False, allow_nan=False,
             sort_keys=True, separators=(",", ":")
