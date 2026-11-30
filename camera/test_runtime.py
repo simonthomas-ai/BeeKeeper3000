@@ -154,7 +154,7 @@ class RuntimeTests(unittest.TestCase):
                 "species": "previous_candidate",
                 "confidence": 0.8,
                 "prey_detected": False,
-            "origin": "camera",
+                "origin": "camera",
             })
             runtime = LocalCameraRuntime(
                 detector=ExperimentalDetector(), outbox=box, client=OfflineClient(),
