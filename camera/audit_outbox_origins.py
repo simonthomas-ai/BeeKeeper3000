@@ -147,6 +147,16 @@ def audit_database(database: str | Path) -> dict:
     try:
         pragma_cursor = db.execute("PRAGMA query_only=ON")
         pragma_cursor.close()
+        # Refuse a structurally corrupt backup before interpreting any rows.
+        # Limit the diagnostic to one result and never include database contents.
+        integrity_cursor = db.execute("PRAGMA integrity_check(1)")
+        try:
+            integrity_rows = integrity_cursor.fetchall()
+        finally:
+            integrity_cursor.close()
+        if integrity_rows != [("ok",)]:
+            raise OutboxAuditError("database integrity check failed")
+
         table_cursor = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='outbox'"
         )
