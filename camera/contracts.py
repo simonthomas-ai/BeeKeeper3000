@@ -50,4 +50,5 @@ def make_source_event(*, station_id: str, detection: Detection, observed_at: dat
         "species": detection.species.strip(),
         "confidence": float(detection.confidence),
         "prey_detected": detection.prey_detected,
+        "origin": "camera",
     }
