@@ -211,11 +211,18 @@ def check_storage_paths(report: Report, root: Path) -> None:
                     "database and sidecar link/type checks passed; NTFS ACLs were not inspected and require manual service-account review; no database contents opened",
                 )
                 continue
-            details = parent.stat()
-            if details.st_uid != os.getuid():
-                raise PermissionError("storage directory owner differs from the current service account")
-            if stat.S_IMODE(details.st_mode) & 0o077:
-                raise PermissionError("storage directory permissions are broader than 0700")
+            current = parent
+            while True:
+                details = current.lstat()
+                if not stat.S_ISDIR(details.st_mode):
+                    raise PermissionError("a storage path component is not a real directory")
+                if current == parent and details.st_uid != os.getuid():
+                    raise PermissionError("storage directory owner differs from the current service account")
+                if stat.S_IMODE(details.st_mode) & 0o022:
+                    raise PermissionError("a storage path directory is group- or world-writable")
+                if current.parent == current:
+                    break
+                current = current.parent
             report.add(
                 label,
                 "PASS",
