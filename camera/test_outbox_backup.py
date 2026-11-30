@@ -80,6 +80,7 @@ class OutboxBackupTests(unittest.TestCase):
     def test_backup_opens_live_source_only_read_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            _restrict_windows_test_directory(root)
             source = self._source(root)
             destination = root / "backup.sqlite3"
             source_uri = source.as_uri() + "?mode=ro"
