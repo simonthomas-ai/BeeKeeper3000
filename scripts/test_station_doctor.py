@@ -165,9 +165,13 @@ class StationDoctorTests(unittest.TestCase):
             report = Report()
             with mock.patch.dict("os.environ", environment, clear=True):
                 check_storage_paths(report, Path(__file__).resolve().parents[1])
-            expected = "PASS" if os.name == "posix" else "WARN"
+            expected = "PASS" if os.name == "posix" else "FAIL"
             self.assertEqual([item.status for item in report.checks], [expected, expected])
-            self.assertFalse(report.failed)
+            if os.name == "nt":
+                self.assertTrue(report.failed)
+                self.assertTrue(all("NTFS ACLs were not inspected" in item.detail for item in report.checks))
+            else:
+                self.assertFalse(report.failed)
             self.assertEqual({path: path.read_bytes() for path in (source, camera)}, before)
             self.assertTrue(all(str(root) not in item.detail for item in report.checks))
 
