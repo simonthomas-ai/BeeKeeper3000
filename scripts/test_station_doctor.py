@@ -1,4 +1,7 @@
 import json
+import os
+import sqlite3
+import tempfile
 import sys
 import threading
 import types
@@ -7,7 +10,7 @@ from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from station_doctor import Report, _is_loopback_url, _request, _version, check_bridge_config, check_model, parse_args
+from station_doctor import Report, _is_loopback_url, _request, _version, check_bridge_config, check_model, check_storage_paths, parse_args
 
 
 class StationDoctorTests(unittest.TestCase):
@@ -132,6 +135,74 @@ class StationDoctorTests(unittest.TestCase):
         self.assertEqual(report.checks[-1].name, "ONNX CPU inference smoke test")
         self.assertEqual(report.checks[-1].status, "FAIL")
         self.assertNotIn("private local detail", report.checks[-1].detail)
+
+
+    def test_storage_preflight_warns_when_paths_are_not_configured(self):
+        report = Report()
+        root = Path(__file__).resolve().parents[1]
+        with mock.patch.dict("os.environ", {}, clear=True):
+            check_storage_paths(report, root)
+        self.assertEqual([item.status for item in report.checks], ["WARN", "WARN"])
+        self.assertTrue(all("no path or database was inspected" in item.detail for item in report.checks))
+
+    def test_storage_preflight_checks_regular_private_databases_without_changing_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            if os.name == "posix":
+                os.chmod(root, 0o700)
+            source = root / "source.sqlite3"
+            camera = root / "camera.sqlite3"
+            for database in (source, camera):
+                with sqlite3.connect(database) as connection:
+                    connection.execute("CREATE TABLE probe (value TEXT)")
+            before = {path: path.read_bytes() for path in (source, camera)}
+            environment = {
+                "HORNET3000_EVENT_DB": str(source),
+                "BEEKEEPER_CAMERA_OUTBOX": str(camera),
+            }
+            report = Report()
+            with mock.patch.dict("os.environ", environment, clear=True):
+                check_storage_paths(report, Path(__file__).resolve().parents[1])
+            expected = "PASS" if os.name == "posix" else "WARN"
+            self.assertEqual([item.status for item in report.checks], [expected, expected])
+            self.assertFalse(report.failed)
+            self.assertEqual({path: path.read_bytes() for path in (source, camera)}, before)
+            self.assertTrue(all(str(root) not in item.detail for item in report.checks))
+
+    def test_storage_preflight_rejects_hard_linked_database_without_disclosing_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            if os.name == "posix":
+                os.chmod(root, 0o700)
+            source = root / "source.sqlite3"
+            with sqlite3.connect(source) as connection:
+                connection.execute("CREATE TABLE probe (value TEXT)")
+            alias = root / "alias.sqlite3"
+            try:
+                os.link(source, alias)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"hard-link creation unavailable: {type(exc).__name__}")
+            report = Report()
+            with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(alias)}, clear=True):
+                check_storage_paths(report, Path(__file__).resolve().parents[1])
+            self.assertEqual(report.checks[0].status, "FAIL")
+            self.assertNotIn(str(alias), report.checks[0].detail)
+            self.assertIn("UnsafeBackupPath", report.checks[0].detail)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory modes are not available")
+    def test_storage_preflight_rejects_group_or_world_accessible_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            os.chmod(root, 0o755)
+            source = root / "source.sqlite3"
+            with sqlite3.connect(source) as connection:
+                connection.execute("CREATE TABLE probe (value TEXT)")
+            report = Report()
+            with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
+                check_storage_paths(report, Path(__file__).resolve().parents[1])
+            self.assertEqual(report.checks[0].status, "FAIL")
+            self.assertIn("PermissionError", report.checks[0].detail)
+            self.assertNotIn(str(source), report.checks[0].detail)
 
 
 if __name__ == "__main__":
