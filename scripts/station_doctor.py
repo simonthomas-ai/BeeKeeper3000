@@ -185,6 +185,7 @@ def check_storage_paths(report: Report, root: Path) -> None:
     """Inspect configured SQLite paths without opening databases or changing files."""
     configured = (
         ("Source journal storage", "HORNET3000_EVENT_DB"),
+        ("Monitor receiver storage", "VESPAGUARD_INGEST_DB"),
         ("Camera outbox storage", "BEEKEEPER_CAMERA_OUTBOX"),
     )
     if str(root) not in sys.path:
