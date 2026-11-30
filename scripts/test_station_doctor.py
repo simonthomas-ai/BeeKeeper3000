@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+import stat
 import tempfile
 from contextlib import closing
 import sys
@@ -226,7 +227,6 @@ class StationDoctorTests(unittest.TestCase):
             os.chmod(root, 0o700)
             shared = root / "shared"
             shared.mkdir()
-            os.chmod(shared, 0o730)
             private = shared / "private"
             private.mkdir(mode=0o700)
             os.chmod(private, 0o700)
@@ -235,8 +235,16 @@ class StationDoctorTests(unittest.TestCase):
                 with connection:
                     connection.execute("CREATE TABLE probe (value TEXT)")
             report = Report()
-            with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
-                check_storage_paths(report, Path(__file__).resolve().parents[1])
+            original_lstat = Path.lstat
+            def simulated_group_writable(path):
+                details = original_lstat(path)
+                if path == shared:
+                    mode = stat.S_IFDIR | stat.S_IRWXU | stat.S_IWGRP | stat.S_IXGRP
+                    return os.stat_result((mode, *details[1:]))
+                return details
+            with mock.patch.object(Path, "lstat", autospec=True, side_effect=simulated_group_writable):
+                with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
+                    check_storage_paths(report, Path(__file__).resolve().parents[1])
             self.assertEqual(report.checks[0].status, "FAIL")
             self.assertIn("PermissionError", report.checks[0].detail)
             self.assertNotIn(str(source), report.checks[0].detail)
@@ -245,13 +253,20 @@ class StationDoctorTests(unittest.TestCase):
     def test_storage_preflight_rejects_group_or_world_accessible_directory(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
             root = Path(temporary)
-            os.chmod(root, 0o750)
             source = root / "source.sqlite3"
             with sqlite3.connect(source) as connection:
                 connection.execute("CREATE TABLE probe (value TEXT)")
             report = Report()
-            with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
-                check_storage_paths(report, Path(__file__).resolve().parents[1])
+            original_lstat = Path.lstat
+            def simulated_group_readable(path):
+                details = original_lstat(path)
+                if path == root:
+                    mode = stat.S_IFDIR | stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP
+                    return os.stat_result((mode, *details[1:]))
+                return details
+            with mock.patch.object(Path, "lstat", autospec=True, side_effect=simulated_group_readable):
+                with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
+                    check_storage_paths(report, Path(__file__).resolve().parents[1])
             self.assertEqual(report.checks[0].status, "FAIL")
             self.assertIn("PermissionError", report.checks[0].detail)
             self.assertNotIn(str(source), report.checks[0].detail)
