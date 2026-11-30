@@ -207,8 +207,8 @@ def check_storage_paths(report: Report, root: Path) -> None:
             if os.name == "nt":
                 report.add(
                     label,
-                    "WARN",
-                    "database and sidecar link/type checks passed; NTFS ACLs were not inspected and require manual service-account review; no database contents opened",
+                    "FAIL",
+                    "database and sidecar link/type checks passed, but NTFS ACLs were not inspected; manual service-account ACL review is required; no database contents opened",
                 )
                 continue
             current = parent
