@@ -198,6 +198,27 @@ class StationDoctorTests(unittest.TestCase):
             self.assertNotIn(str(alias), report.checks[0].detail)
             self.assertIn("UnsafeBackupPath", report.checks[0].detail)
 
+    def test_storage_preflight_rejects_hard_linked_monitor_receiver_database(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
+            root = Path(temporary)
+            if os.name == "posix":
+                os.chmod(root, 0o700)
+            target = root / "monitor.sqlite3"
+            with closing(sqlite3.connect(target)) as connection:
+                with connection:
+                    connection.execute("CREATE TABLE probe (value TEXT)")
+            alias = root / "monitor-alias.sqlite3"
+            try:
+                os.link(target, alias)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"hard-link creation unavailable: {type(exc).__name__}")
+            report = Report()
+            with mock.patch.dict("os.environ", {"VESPAGUARD_INGEST_DB": str(alias)}, clear=True):
+                check_storage_paths(report, Path(__file__).resolve().parents[1])
+            self.assertEqual(report.checks[1].status, "FAIL")
+            self.assertNotIn(str(alias), report.checks[1].detail)
+            self.assertIn("UnsafeBackupPath", report.checks[1].detail)
+
     @unittest.skipUnless(os.name == "posix", "POSIX directory modes are not available")
     def test_storage_preflight_rejects_group_or_world_writable_ancestor(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
