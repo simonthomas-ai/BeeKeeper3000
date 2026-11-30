@@ -54,6 +54,7 @@ class FakeSupervisor:
             "species": "vespa_velutina_candidate",
             "confidence": 0.91,
             "prey_detected": False,
+            "origin": "local_media_unverified",
         })
 
 
