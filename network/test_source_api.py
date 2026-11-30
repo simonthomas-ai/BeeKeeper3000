@@ -38,14 +38,12 @@ class SourceContractTests(unittest.TestCase):
         self.assertEqual(event["species"], "Vespa velutina")
         self.assertIs(type(event["prey_detected"]), bool)
         self.assertEqual(event["origin"], "camera")
-        self.assertIs(event["origin_explicit"], True)
 
     def test_quarantines_missing_origin_instead_of_assuming_camera(self):
         event = sample_event(1)
         del event["origin"]
         normalized = validate_source_event(event)
         self.assertEqual(normalized["origin"], "legacy_unverified")
-        self.assertIs(normalized["origin_explicit"], False)
 
     def test_rejects_client_supplied_origin_presence_marker(self):
         event = sample_event(1) | {"origin_explicit": True}
@@ -123,6 +121,25 @@ class SQLiteSourceStoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_pre_marker_duplicate_remains_unmarked_and_idempotent(self):
+        import hashlib
+        legacy = sample_event(1)
+        payload = json.dumps(legacy, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self.store._db() as db:
+            db.execute(
+                "INSERT INTO source_events(sequence, event_id, payload_hash, payload_json, created_at) VALUES(1, ?, ?, ?, ?)",
+                (legacy["id"], digest, payload, created_at),
+            )
+            db.execute("UPDATE source_meta SET value='1' WHERE key='last_sequence'")
+            db.execute("UPDATE source_meta SET value='1' WHERE key='earliest_sequence'")
+        record, inserted = self.store.append(legacy)
+        self.assertFalse(inserted)
+        self.assertEqual(record["sequence"], 1)
+        stored = self.store.page(0, 10)["events"][0]
+        self.assertNotIn("origin_explicit", stored)
 
     def test_individual_delete_keeps_cursor_sequence_and_blocks_replay(self):
         for index in range(1, 4):
@@ -325,6 +342,15 @@ class SourceApiTests(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertEqual(payload["error"], "source_journal_capacity")
         self.assertEqual(self.store.count(), 100)
+
+    def test_post_records_server_side_explicit_origin_marker(self):
+        event = sample_event(2)
+        status, payload, _ = self.request("POST", "/api/events", body=json.dumps(event))
+        self.assertEqual(status, 201)
+        self.assertTrue(payload["accepted"])
+        stored = self.store.page(0, 10)["events"]
+        self.assertEqual(len(stored), 1)
+        self.assertIs(stored[0]["origin_explicit"], True)
 
     def test_post_quarantines_missing_origin_without_camera_classification(self):
         event = sample_event(1)
