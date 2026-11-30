@@ -34,6 +34,20 @@ class SourceStorePathSafetyTests(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"hard-link creation is unavailable: {type(exc).__name__}")
 
+    def test_rejects_parent_traversal_before_abspath_hides_symlink(self):
+        real_parent = self.root / "real-parent"
+        nested = real_parent / "nested"
+        nested.mkdir(parents=True, mode=0o700)
+        linked_parent = self.root / "linked-parent"
+        self._symlink(nested, linked_parent, directory=True)
+        unsafe_path = linked_parent / ".." / "source.sqlite3"
+
+        with self.assertRaisesRegex(ValueError, "parent traversal"):
+            SQLiteSourceEventStore(str(unsafe_path))
+
+        self.assertFalse((real_parent / "source.sqlite3").exists())
+        self.assertFalse((self.root / "source.sqlite3").exists())
+
     def test_rejects_hard_linked_database_file_without_touching_target(self):
         target = self.root / "shared.sqlite3"
         target.write_bytes(b"preserve-this-file")
