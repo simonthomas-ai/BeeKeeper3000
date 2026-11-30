@@ -1,8 +1,13 @@
 """Tests for consistent and non-overwriting source journal backups."""
-import sqlite3, tempfile, unittest
+import os
+import sqlite3
+import tempfile
+import unittest
 from pathlib import Path
+
 from network.source_backup import backup_database, restore_database, verify_database
 from network.source_event_store import SQLiteSourceEventStore
+
 
 class SourceBackupTests(unittest.TestCase):
     def setUp(self):
@@ -19,6 +24,12 @@ class SourceBackupTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def _create_symlink(self, link: Path, target: Path, *, directory: bool = False) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=directory)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlink creation is unavailable on this runner: {exc}")
+
     def test_backup_and_restore_preserve_events(self):
         backup = self.root / "backups" / "source-backup.sqlite3"
         backup.parent.mkdir(mode=0o700)
@@ -28,7 +39,9 @@ class SourceBackupTests(unittest.TestCase):
         restore_database(backup, restored)
         self.assertEqual(verify_database(restored)["events"], 1)
         with sqlite3.connect(restored) as db:
-            row = db.execute("SELECT event_id FROM source_events WHERE event_id='backup-test-1'").fetchone()
+            row = db.execute(
+                "SELECT event_id FROM source_events WHERE event_id='backup-test-1'"
+            ).fetchone()
         self.assertIsNotNone(row)
 
     def test_backup_restore_preserves_tombstone_against_deleted_event_replay(self):
@@ -66,6 +79,50 @@ class SourceBackupTests(unittest.TestCase):
         corrupt.write_bytes(b"not a sqlite database")
         with self.assertRaises(sqlite3.DatabaseError):
             restore_database(corrupt, self.root / "restored.sqlite3")
+
+    def test_rejects_parent_traversal_before_normalization(self):
+        target = self.root / "elsewhere"
+        target.mkdir()
+        link = self.root / "linked-parent"
+        self._create_symlink(link, target, directory=True)
+        disguised = link / ".." / self.source.name
+        with self.assertRaises(ValueError):
+            verify_database(disguised)
+
+    def test_rejects_parent_traversal_in_backup_destination(self):
+        target = self.root / "elsewhere"
+        target.mkdir()
+        link = self.root / "linked-parent"
+        self._create_symlink(link, target, directory=True)
+        destination = link / ".." / "backup.sqlite3"
+        with self.assertRaises(ValueError):
+            backup_database(self.source, destination)
+        self.assertFalse((self.root / "backup.sqlite3").exists())
+
+    def test_rejects_symlink_source(self):
+        alias = self.root / "source-link.sqlite3"
+        self._create_symlink(alias, self.source)
+        with self.assertRaises(ValueError):
+            verify_database(alias)
+
+    def test_rejects_hardlinked_source(self):
+        alias = self.root / "source-hardlink.sqlite3"
+        try:
+            os.link(self.source, alias)
+        except OSError as exc:
+            self.skipTest(f"hardlink creation is unavailable on this runner: {exc}")
+        with self.assertRaises(ValueError):
+            verify_database(self.source)
+
+    def test_rejects_symlinked_sqlite_sidecar(self):
+        sidecar = Path(f"{self.source}-wal")
+        sidecar.unlink(missing_ok=True)
+        target = self.root / "outside-sidecar"
+        target.write_bytes(b"not a database")
+        self._create_symlink(sidecar, target)
+        with self.assertRaises(ValueError):
+            verify_database(self.source)
+
 
 if __name__ == "__main__":
     unittest.main()
