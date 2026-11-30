@@ -23,13 +23,22 @@ def validate_source_event(value: Mapping) -> dict:
     if not isinstance(value, Mapping):
         raise SourceEventError("event must be an object")
 
-    expected = {"id", "observed_at", "station_id", "species", "confidence", "prey_detected"}
-    allowed = expected | {"origin"}
-    if set(value) not in (expected, allowed):
+    required = {"id", "observed_at", "station_id", "species", "confidence", "prey_detected"}
+    allowed = required | {"origin"}
+    if set(value) not in (required, allowed):
         raise SourceEventError("event fields do not match the strict source contract")
-    origin = value.get("origin", "camera")
-    if not isinstance(origin, str) or origin not in {"camera", "manual_observation"}:
-        raise SourceEventError("origin must be camera or manual_observation")
+
+    # This server-generated marker records only whether the request supplied
+    # origin. It is not producer authentication and clients may not set it.
+    origin_explicit = "origin" in value
+    # Keep old local producers compatible without ever classifying their events
+    # as camera detections. The bridge deliberately quarantines this value.
+    if not origin_explicit:
+        origin = "legacy_unverified"
+    else:
+        origin = value["origin"]
+        if not isinstance(origin, str) or origin not in {"camera", "manual_observation"}:
+            raise SourceEventError("origin must be camera or manual_observation")
 
     event_id = value["id"]
     station_id = value["station_id"]
