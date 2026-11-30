@@ -78,6 +78,10 @@ class SQLiteSourceEventStore:
         if type(max_rows) is not int or not 100 <= max_rows <= 5_000_000:
             raise ValueError("max_rows must be between 100 and 5000000")
         candidate = Path(path).expanduser()
+        # Reject parent traversal before abspath() normalizes away components.
+        # Otherwise "symlink/../file" could hide the symlink from the later walk.
+        if ".." in candidate.parts:
+            raise ValueError("database path must not contain parent traversal")
         # Keep the lexical absolute path: resolve() would follow a symlink
         # before it could be rejected.
         target = Path(os.path.abspath(os.fspath(candidate)))
