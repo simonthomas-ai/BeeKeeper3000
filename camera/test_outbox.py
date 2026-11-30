@@ -206,6 +206,86 @@ class OutboxTests(unittest.TestCase):
             self.assertFalse((target_dir / "outbox.sqlite3").exists())
             self.assertEqual(stat.S_IMODE(target_dir.stat().st_mode), before_mode)
 
+    def _make_hardlink(self, target: Path, alias: Path) -> None:
+        try:
+            os.link(os.fspath(target), os.fspath(alias))
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"hard-link creation is unavailable: {type(exc).__name__}")
+
+    def test_rejects_hard_linked_database_without_changing_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "unrelated.bin"
+            target.write_bytes(b"preserve-this-file")
+            alias = root / "outbox.sqlite3"
+            self._make_hardlink(target, alias)
+            before_mode = stat.S_IMODE(target.stat().st_mode)
+
+            with self.assertRaisesRegex(ValueError, "must not be hard-linked"):
+                SQLiteOutbox(str(alias))
+
+            self.assertEqual(target.read_bytes(), b"preserve-this-file")
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), before_mode)
+
+    def test_rejects_hard_linked_database_replacement_before_reopen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            database = root / "outbox.sqlite3"
+            box = SQLiteOutbox(str(database))
+            target = root / "unrelated.bin"
+            target.write_bytes(b"preserve-this-file")
+            database.unlink()
+            self._make_hardlink(target, database)
+            before_mode = stat.S_IMODE(target.stat().st_mode)
+
+            with self.assertRaisesRegex(ValueError, "must not be hard-linked"):
+                box.count()
+
+            self.assertEqual(target.read_bytes(), b"preserve-this-file")
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), before_mode)
+
+    def test_rejects_hard_linked_sqlite_sidecars_before_reopen(self):
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(sidecar=suffix), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                box = SQLiteOutbox(str(root / "outbox.sqlite3"))
+                target = root / "unrelated.bin"
+                target.write_bytes(b"preserve-this-file")
+                sidecar = Path(box.path + suffix)
+                self._make_hardlink(target, sidecar)
+                before_mode = stat.S_IMODE(target.stat().st_mode)
+
+                with self.assertRaisesRegex(ValueError, "must not be hard-linked"):
+                    box.count()
+
+                self.assertEqual(target.read_bytes(), b"preserve-this-file")
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), before_mode)
+
+    def test_rejects_non_regular_database_path(self):
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("FIFO creation is unavailable on this platform")
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = Path(tmp) / "outbox.sqlite3"
+            os.mkfifo(fifo)
+            with self.assertRaisesRegex(ValueError, "must be regular files"):
+                SQLiteOutbox(str(fifo))
+
+    def test_rejects_symlinked_sqlite_sidecars_before_reopen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            box = SQLiteOutbox(str(root / "outbox.sqlite3"))
+            target = root / "unrelated.bin"
+            target.write_bytes(b"preserve-this-file")
+            sidecar = Path(box.path + "-wal")
+            try:
+                sidecar.symlink_to(target)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation is unavailable: {type(exc).__name__}")
+
+            with self.assertRaisesRegex(ValueError, "symbolic links or junctions"):
+                box.count()
+            self.assertEqual(target.read_bytes(), b"preserve-this-file")
+
 
 if __name__ == "__main__":
     unittest.main()
