@@ -37,6 +37,10 @@ def _reject_link_components(path: str | Path) -> Path:
     hides the very path component that must be rejected.
     """
     candidate = Path(path).expanduser()
+    # Reject parent traversal before abspath() normalizes away components.
+    # Otherwise "symlink/../file" could hide the symlink from the later walk.
+    if ".." in candidate.parts:
+        raise ValueError("outbox path must not contain parent traversal")
     absolute = Path(os.path.abspath(os.fspath(candidate)))
     for component in (absolute, *absolute.parents):
         if _is_link_or_junction(component):
