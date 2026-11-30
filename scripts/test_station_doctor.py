@@ -193,6 +193,28 @@ class StationDoctorTests(unittest.TestCase):
             self.assertIn("UnsafeBackupPath", report.checks[0].detail)
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory modes are not available")
+    def test_storage_preflight_rejects_group_or_world_writable_ancestor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            os.chmod(root, 0o700)
+            shared = root / "shared"
+            shared.mkdir()
+            os.chmod(shared, 0o777)
+            private = shared / "private"
+            private.mkdir(mode=0o700)
+            os.chmod(private, 0o700)
+            source = private / "source.sqlite3"
+            with closing(sqlite3.connect(source)) as connection:
+                with connection:
+                    connection.execute("CREATE TABLE probe (value TEXT)")
+            report = Report()
+            with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
+                check_storage_paths(report, Path(__file__).resolve().parents[1])
+            self.assertEqual(report.checks[0].status, "FAIL")
+            self.assertIn("ancestor is group- or world-writable", report.checks[0].detail)
+            self.assertNotIn(str(source), report.checks[0].detail)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory modes are not available")
     def test_storage_preflight_rejects_group_or_world_accessible_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
