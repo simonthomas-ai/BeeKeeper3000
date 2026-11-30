@@ -1,13 +1,16 @@
+import json
 import os
+import sqlite3
 import stat
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from camera.outbox import SQLiteOutbox, OutboxFull, OutboxError
 
 
 def event(event_id, species="vespa_velutina_candidate"):
-    return {"id": event_id, "observed_at": "2026-11-20T00:00:00Z", "station_id": "station-1", "species": species, "confidence": 0.8, "prey_detected": False}
+    return {"id": event_id, "observed_at": "2026-11-20T00:00:00Z", "station_id": "station-1", "species": species, "confidence": 0.8, "prey_detected": False, "origin": "camera"}
 
 
 class OutboxTests(unittest.TestCase):
@@ -77,6 +80,46 @@ class OutboxTests(unittest.TestCase):
             payload["image_path"] = "secret.jpg"
             with self.assertRaises(ValueError):
                 box.enqueue(payload)
+
+    def test_requires_explicit_camera_origin_for_new_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = SQLiteOutbox(str(Path(tmp) / "outbox.sqlite3"))
+            for origin in ("manual_observation", "local_media_unverified", None):
+                payload = event("invalid-" + str(origin))
+                payload["origin"] = origin
+                with self.subTest(origin=origin), self.assertRaises(ValueError):
+                    box.enqueue(payload)
+            missing = event("missing-origin")
+            del missing["origin"]
+            with self.assertRaises(ValueError):
+                box.enqueue(missing)
+
+    def test_existing_legacy_rows_are_preserved_without_startup_migration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "legacy.sqlite3")
+            legacy = event("legacy-pending")
+            del legacy["origin"]
+            original = json.dumps(legacy, sort_keys=True, separators=(",", ":"))
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("""CREATE TABLE outbox (
+                    event_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                )""")
+                db.execute(
+                    "INSERT INTO outbox(event_id, payload_json) VALUES(?, ?)",
+                    (legacy["id"], original),
+                )
+
+            # Opening the new runtime must not rewrite or discard old rows.
+            box = SQLiteOutbox(path)
+            self.assertEqual(box.pending(10), [legacy])
+            with closing(sqlite3.connect(path)) as db:
+                stored = db.execute(
+                    "SELECT payload_json FROM outbox WHERE event_id=?",
+                    (legacy["id"],),
+                ).fetchone()[0]
+            self.assertEqual(stored, original)
 
     def test_event_id_conflict_is_not_silently_deduplicated(self):
         with tempfile.TemporaryDirectory() as tmp:
