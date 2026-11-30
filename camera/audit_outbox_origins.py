@@ -99,21 +99,33 @@ def audit_database(database: str | Path) -> dict:
         raise OutboxAuditError("database does not exist or cannot be read") from exc
     if not stat.S_ISREG(details.st_mode):
         raise OutboxAuditError("database must be a regular file")
+    if details.st_nlink != 1:
+        raise OutboxAuditError("database must not be hard-linked")
 
     # immutable=1 prevents SQLite from creating locks or sidecars. A non-empty
     # WAL means the supplied file is not a clean standalone backup; refuse to
     # produce a potentially incomplete report.
     try:
-        for suffix, label in (("-wal", "WAL"), ("-journal", "rollback journal")):
+        for suffix, label in (
+            ("-wal", "WAL"),
+            ("-shm", "shared-memory"),
+            ("-journal", "rollback journal"),
+        ):
             sidecar = Path(str(target) + suffix)
             if _is_link_or_junction(sidecar):
                 raise OutboxAuditError(
                     f"{label} sidecar must not be a symbolic link or junction"
                 )
-            if sidecar.exists() and sidecar.stat().st_size > 0:
-                raise OutboxAuditError(
-                    f"non-empty {label} sidecar found; stop the station and create a consistent backup"
-                )
+            if sidecar.exists():
+                sidecar_details = sidecar.stat()
+                if not stat.S_ISREG(sidecar_details.st_mode):
+                    raise OutboxAuditError(f"{label} sidecar must be a regular file")
+                if sidecar_details.st_nlink != 1:
+                    raise OutboxAuditError(f"{label} sidecar must not be hard-linked")
+                if sidecar_details.st_size > 0:
+                    raise OutboxAuditError(
+                        f"non-empty {label} sidecar found; stop the station and create a consistent backup"
+                    )
     except OSError as exc:
         raise OutboxAuditError("database sidecar could not be inspected") from exc
 
@@ -135,6 +147,16 @@ def audit_database(database: str | Path) -> dict:
     try:
         pragma_cursor = db.execute("PRAGMA query_only=ON")
         pragma_cursor.close()
+        # Refuse a structurally corrupt backup before interpreting any rows.
+        # Limit the diagnostic to one result and never include database contents.
+        integrity_cursor = db.execute("PRAGMA integrity_check(1)")
+        try:
+            integrity_rows = integrity_cursor.fetchall()
+        finally:
+            integrity_cursor.close()
+        if integrity_rows != [("ok",)]:
+            raise OutboxAuditError("database integrity check failed")
+
         table_cursor = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='outbox'"
         )

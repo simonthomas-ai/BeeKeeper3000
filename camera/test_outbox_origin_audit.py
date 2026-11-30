@@ -2,6 +2,7 @@ import contextlib
 import io
 from contextlib import closing
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -158,6 +159,42 @@ class OutboxOriginAuditTests(unittest.TestCase):
         self.assertNotIn(str(path), rendered)
 
 
+    def test_hard_linked_database_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite3"
+            linked = root / "linked.sqlite3"
+            make_database(source, [])
+            try:
+                os.link(source, linked)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"hard-link creation unavailable on this runner: {exc}")
+            with self.assertRaisesRegex(OutboxAuditError, "must not be hard-linked"):
+                audit_database(linked)
+
+    def test_hard_linked_sidecar_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            database = root / "outbox.sqlite3"
+            target = root / "sidecar-target"
+            make_database(database, [])
+            target.write_bytes(b"")
+            wal = Path(str(database) + "-wal")
+            try:
+                os.link(target, wal)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"hard-link creation unavailable on this runner: {exc}")
+            with self.assertRaisesRegex(OutboxAuditError, "WAL sidecar must not be hard-linked"):
+                audit_database(database)
+
+    def test_nonempty_shared_memory_sidecar_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "shared-memory.sqlite3"
+            make_database(database, [])
+            Path(str(database) + "-shm").write_bytes(b"stale-shared-memory")
+            with self.assertRaisesRegex(OutboxAuditError, "non-empty shared-memory sidecar"):
+                audit_database(database)
+
     def test_symlink_database_path_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "target.sqlite3"
@@ -237,6 +274,27 @@ class OutboxOriginAuditTests(unittest.TestCase):
                     (event["id"], json.dumps(event)),
                 )
             with self.assertRaisesRegex(OutboxAuditError, "unsupported schema"):
+                audit_database(path)
+
+    def test_corrupt_database_page_fails_integrity_check_before_row_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "corrupt.sqlite3"
+            rows = [
+                (f"row-{index:04d}", json.dumps({"payload": "x" * 500}))
+                for index in range(1000)
+            ]
+            make_database(path, rows)
+            with closing(sqlite3.connect(path)) as db:
+                page_size = db.execute("PRAGMA page_size").fetchone()[0]
+
+            damaged = bytearray(path.read_bytes())
+            self.assertGreater(len(damaged), page_size)
+            # Page 1 is the SQLite header/catalogue; corrupt the first byte of
+            # page 2, which contains the outbox table B-tree in this fixture.
+            damaged[page_size] = 0
+            path.write_bytes(damaged)
+
+            with self.assertRaisesRegex(OutboxAuditError, "integrity check failed"):
                 audit_database(path)
 
 
