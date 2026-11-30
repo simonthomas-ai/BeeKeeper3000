@@ -92,11 +92,27 @@ test('cursor mode quarantines valid legacy events and continues to later camera 
   };
   // Rows stored by the older API may say origin=camera even though the server
   // inferred that value. Without the new marker they must also be quarantined.
-  const historical = { ...sampleEvent, id: 'historical-camera-label-1' };
-  delete historical.origin_explicit;
+  const historical = {
+    id: 'historical-camera-label-1',
+    observed_at: sampleEvent.observed_at,
+    station_id: 'legacy-station-01',
+    species: 'Vespa velutina',
+    confidence: 0.83,
+    prey_detected: true,
+    origin: 'camera'
+  };
+  const preOrigin = {
+    id: 'pre-origin-event-1',
+    observed_at: sampleEvent.observed_at,
+    station_id: 'legacy-station-01',
+    species: 'Vespa velutina',
+    confidence: 0.83,
+    prey_detected: true
+  };
   const camera = { ...sampleEvent, id: 'camera-after-legacy-1', origin: 'camera', origin_explicit: true };
   assert.equal(isQuarantinedLegacyEvent(legacy), true);
   assert.equal(isQuarantinedLegacyEvent(historical), true);
+  assert.equal(isQuarantinedLegacyEvent(preOrigin), true);
   assert.equal(isQuarantinedLegacyEvent({ ...legacy, confidence: 2 }), false);
   assert.equal(isQuarantinedLegacyEvent({ ...legacy, image_path: '/private/secret.jpg' }), false);
   assert.equal(isQuarantinedLegacyEvent({ ...legacy, prey_detected: 'true' }), false);
@@ -110,7 +126,7 @@ test('cursor mode quarantines valid legacy events and continues to later camera 
     fetchImpl: async (url, init) => {
       if (url.startsWith('http://127.0.0.1:8787/')) {
         return new Response(JSON.stringify({
-          events: [legacy, historical, camera], next_cursor: 'cursor-after-legacy', has_more: false
+          events: [legacy, historical, preOrigin, camera], next_cursor: 'cursor-after-legacy', has_more: false
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       sent.push(JSON.parse(init.body));
@@ -133,7 +149,7 @@ test('cursor mode quarantines valid legacy events and continues to later camera 
   assert.equal(state.cursor, 'cursor-after-legacy');
   assert.equal(state.has(legacy.id), false);
   assert.equal(state.has(camera.id), true);
-  assert.deepEqual(quarantineCounts, [2]);
+  assert.deepEqual(quarantineCounts, [3]);
 });
 
 test('malformed legacy quarantine entries still stop the cursor without a diagnostic', async () => {
