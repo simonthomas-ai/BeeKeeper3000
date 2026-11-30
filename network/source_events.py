@@ -83,5 +83,4 @@ def validate_source_event(value: Mapping) -> dict:
         "confidence": confidence_number,
         "prey_detected": prey_detected,
         "origin": origin,
-        "origin_explicit": origin_explicit,
     }
