@@ -276,6 +276,27 @@ class OutboxOriginAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(OutboxAuditError, "unsupported schema"):
                 audit_database(path)
 
+    def test_corrupt_database_page_fails_integrity_check_before_row_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "corrupt.sqlite3"
+            rows = [
+                (f"row-{index:04d}", json.dumps({"payload": "x" * 500}))
+                for index in range(1000)
+            ]
+            make_database(path, rows)
+            with closing(sqlite3.connect(path)) as db:
+                page_size = db.execute("PRAGMA page_size").fetchone()[0]
+
+            damaged = bytearray(path.read_bytes())
+            self.assertGreater(len(damaged), page_size)
+            # Page 1 is the SQLite header/catalogue; corrupt the first byte of
+            # page 2, which contains the outbox table B-tree in this fixture.
+            damaged[page_size] = 0
+            path.write_bytes(damaged)
+
+            with self.assertRaisesRegex(OutboxAuditError, "integrity check failed"):
+                audit_database(path)
+
 
 if __name__ == "__main__":
     unittest.main()
