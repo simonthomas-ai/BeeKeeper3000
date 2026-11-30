@@ -226,7 +226,7 @@ class StationDoctorTests(unittest.TestCase):
             os.chmod(root, 0o700)
             shared = root / "shared"
             shared.mkdir()
-            os.chmod(shared, 0o777)
+            os.chmod(shared, 0o730)
             private = shared / "private"
             private.mkdir(mode=0o700)
             os.chmod(private, 0o700)
@@ -245,7 +245,7 @@ class StationDoctorTests(unittest.TestCase):
     def test_storage_preflight_rejects_group_or_world_accessible_directory(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
             root = Path(temporary)
-            os.chmod(root, 0o755)
+            os.chmod(root, 0o750)
             source = root / "source.sqlite3"
             with sqlite3.connect(source) as connection:
                 connection.execute("CREATE TABLE probe (value TEXT)")
