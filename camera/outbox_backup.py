@@ -102,7 +102,9 @@ def _copy_to_new_database(source: Path, destination: Path) -> Path:
         os.close(descriptor)
         reserved = True
         _existing_regular_file(source)
-        with closing(sqlite3.connect(source, timeout=5)) as source_db, closing(
+        # Backups must not open the live source database for writing.
+        source_uri = source.as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(source_uri, uri=True, timeout=5)) as source_db, closing(
             sqlite3.connect(destination, timeout=5)
         ) as target_db:
             source_db.backup(target_db)
@@ -135,7 +137,7 @@ def restore(source: str | Path, destination: str | Path) -> Path:
     src = _existing_regular_file(source)
     dst = _new_destination(destination)
     if src == dst:
-        raise OutboxBackupError("restore destination must be a new file")
+        raise OutboxBackupError("backup destination must be a new file")
     _destination_must_be_new(dst)
     _validate(src)
     return _copy_to_new_database(src, dst)
