@@ -181,8 +181,11 @@ export function toMonitorEvent(event) {
   if (typeof confidence !== 'number' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) return null;
   const timestamp = typeof event.observed_at === 'string' ? event.observed_at : '';
   if (timestamp.length > 40 || !Number.isFinite(Date.parse(timestamp)) || !/(Z|[+-]\d\d:\d\d)$/.test(timestamp)) return null;
-  // Never infer a camera source from an omitted, client-controlled origin.
+  // Forward only when the source API confirms the request explicitly supplied
+  // origin. This server-generated presence bit is not physical producer attestation.
+  if (event.origin_explicit !== true) return null;
   if (event.origin !== 'camera' && event.origin !== 'manual_observation') return null;
+  if (typeof event.prey_detected !== 'boolean') return null;
   const origin = event.origin;
   const manual = origin === 'manual_observation';
   const rawStation = typeof event.station_id === 'string' ? event.station_id : '';
@@ -206,24 +209,36 @@ export function toMonitorEvent(event) {
   };
 }
 
-// A server-normalized legacy event is valid metadata but has no trustworthy
-// producer origin. Quarantine only the exact source-API schema; malformed or
-// extended records must stop cursor processing rather than being silently skipped.
-const LEGACY_SOURCE_EVENT_KEYS = new Set([
-  'id', 'observed_at', 'station_id', 'species', 'confidence', 'prey_detected', 'origin'
+// Quarantine structurally valid events that predate the server-generated
+// origin_explicit marker. Older source API versions normalized a missing origin
+// to "camera", so origin alone cannot distinguish inferred from explicit values.
+// Only exact legacy schemas are skipped; malformed/extended records still stop
+// cursor processing. Quarantine never rewrites the source journal.
+const LEGACY_SOURCE_EVENT_BASE_KEYS = new Set([
+  'id', 'observed_at', 'station_id', 'species', 'confidence', 'prey_detected'
 ]);
+const LEGACY_SOURCE_EVENT_KEYS = new Set([...LEGACY_SOURCE_EVENT_BASE_KEYS, 'origin']);
+const LEGACY_SOURCE_EVENT_MARKED_KEYS = new Set([...LEGACY_SOURCE_EVENT_KEYS, 'origin_explicit']);
 const LEGACY_STATION_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 
+function hasExactKeys(value, expected) {
+  const keys = Object.keys(value);
+  return keys.length === expected.size && keys.every(key => expected.has(key));
+}
+
 export function isQuarantinedLegacyEvent(event) {
-  if (!event || typeof event !== 'object' || Array.isArray(event) ||
-      event.origin !== 'legacy_unverified') return false;
-  const keys = Object.keys(event);
-  if (keys.length !== LEGACY_SOURCE_EVENT_KEYS.size ||
-      keys.some(key => !LEGACY_SOURCE_EVENT_KEYS.has(key))) return false;
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
+  const keysMatch = hasExactKeys(event, LEGACY_SOURCE_EVENT_BASE_KEYS) ||
+    hasExactKeys(event, LEGACY_SOURCE_EVENT_KEYS) ||
+    hasExactKeys(event, LEGACY_SOURCE_EVENT_MARKED_KEYS);
+  if (!keysMatch) return false;
+  if (Object.hasOwn(event, 'origin_explicit') && event.origin_explicit !== false) return false;
+  if (Object.hasOwn(event, 'origin') &&
+      !['camera', 'manual_observation', 'legacy_unverified'].includes(event.origin)) return false;
   if (typeof event.station_id !== 'string' || !LEGACY_STATION_ID.test(event.station_id)) return false;
   if (typeof event.prey_detected !== 'boolean') return false;
   if (typeof event.species !== 'string' || /[\x00-\x1f\x7f]/.test(event.species)) return false;
-  return toMonitorEvent({ ...event, origin: 'camera' }) !== null;
+  return toMonitorEvent({ ...event, origin: 'camera', origin_explicit: true }) !== null;
 }
 
 const RETRYABLE_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
