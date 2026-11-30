@@ -5,6 +5,7 @@ import json
 import math
 import os
 import sqlite3
+import stat
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -36,11 +37,29 @@ def _reject_link_components(path: str | Path) -> Path:
     hides the very path component that must be rejected.
     """
     candidate = Path(path).expanduser()
+    # Reject parent traversal before abspath() normalizes away components.
+    # Otherwise "symlink/../file" could hide the symlink from the later walk.
+    if ".." in candidate.parts:
+        raise ValueError("outbox path must not contain parent traversal")
     absolute = Path(os.path.abspath(os.fspath(candidate)))
     for component in (absolute, *absolute.parents):
         if _is_link_or_junction(component):
             raise ValueError("outbox path must not traverse symbolic links or junctions")
     return absolute
+
+
+def _reject_unsafe_existing_file(path: Path) -> None:
+    """Reject non-regular or multiply-linked SQLite files before opening them."""
+    try:
+        details = path.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ValueError("outbox files could not be inspected safely") from exc
+    if not stat.S_ISREG(details.st_mode):
+        raise ValueError("outbox database and SQLite sidecars must be regular files")
+    if details.st_nlink != 1:
+        raise ValueError("outbox database and SQLite sidecars must not be hard-linked")
 
 
 class SQLiteOutbox:
@@ -63,19 +82,42 @@ class SQLiteOutbox:
         self._initialize()
         self._secure()
 
+    def _validate_storage_paths(self):
+        """Fail closed on linked, special, or multiply-linked DB and sidecar paths."""
+        for name in (
+            self.path,
+            self.path + "-wal",
+            self.path + "-shm",
+            self.path + "-journal",
+        ):
+            candidate = _reject_link_components(name)
+            _reject_unsafe_existing_file(candidate)
+
     def _secure(self):
+        # Validate before chmod: chmod follows hard links and could otherwise
+        # change permissions on an unrelated file sharing the same inode.
+        self._validate_storage_paths()
         if os.name == "posix":
-            for file in (self.path, self.path + "-wal", self.path + "-shm"):
+            for file in (self.path, self.path + "-wal", self.path + "-shm", self.path + "-journal"):
                 try:
                     os.chmod(file, 0o600)
                 except FileNotFoundError:
                     pass
 
     def _connect(self):
+        # Check both before and immediately after SQLite opens the path. This
+        # blocks pre-existing hard-link/special-file aliases; it is not a
+        # race-free openat/O_NOFOLLOW guarantee against a concurrent writer.
+        self._validate_storage_paths()
         db = sqlite3.connect(self.path, timeout=5)
-        db.execute("PRAGMA busy_timeout=5000")
-        db.execute("PRAGMA synchronous=FULL")
-        db.execute("PRAGMA secure_delete=ON")
+        try:
+            self._validate_storage_paths()
+            db.execute("PRAGMA busy_timeout=5000")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA secure_delete=ON")
+        except Exception:
+            db.close()
+            raise
         return db
 
     @contextmanager
