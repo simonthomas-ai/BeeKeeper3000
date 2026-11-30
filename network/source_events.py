@@ -28,9 +28,12 @@ def validate_source_event(value: Mapping) -> dict:
     if set(value) not in (required, allowed):
         raise SourceEventError("event fields do not match the strict source contract")
 
+    # This server-generated marker records only whether the request supplied
+    # origin. It is not producer authentication and clients may not set it.
+    origin_explicit = "origin" in value
     # Keep old local producers compatible without ever classifying their events
-    # as camera detections. The bridge deliberately drops this quarantine value.
-    if "origin" not in value:
+    # as camera detections. The bridge deliberately quarantines this value.
+    if not origin_explicit:
         origin = "legacy_unverified"
     else:
         origin = value["origin"]
