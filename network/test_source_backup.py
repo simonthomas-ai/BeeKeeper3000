@@ -1,6 +1,7 @@
 """Tests for consistent and non-overwriting source journal backups."""
 import os
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,10 +10,50 @@ from network.source_backup import backup_database, restore_database, verify_data
 from network.source_event_store import SQLiteSourceEventStore
 
 
+def _restrict_windows_test_directory(path: Path) -> None:
+    if os.name != "nt":
+        return
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$path = $env:BEEKEEPER_TEST_BACKUP_PATH
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = New-Object System.Security.AccessControl.DirectorySecurity
+$acl.SetOwner($identity)
+$acl.SetAccessRuleProtection($true, $false)
+$userRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+    $identity, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow"
+)
+$systemSid = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-18")
+$systemRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+    $systemSid, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow"
+)
+$acl.SetAccessRule($userRule)
+$acl.AddAccessRule($systemRule)
+Set-Acl -LiteralPath $path -AclObject $acl
+"""
+    environment = os.environ.copy()
+    environment["BEEKEEPER_TEST_BACKUP_PATH"] = str(path)
+    system_root = environment.get("SystemRoot", r"C:\Windows")
+    program_files = environment.get("ProgramFiles", r"C:\Program Files")
+    environment["PSModulePath"] = os.pathsep.join((
+        os.path.join(system_root, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+        os.path.join(program_files, "WindowsPowerShell", "Modules"),
+    ))
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        env=environment,
+    )
+
+
 class SourceBackupTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
+        _restrict_windows_test_directory(self.root)
         self.source = self.root / "source.sqlite3"
         self.store = SQLiteSourceEventStore(str(self.source))
         self.store.append({
