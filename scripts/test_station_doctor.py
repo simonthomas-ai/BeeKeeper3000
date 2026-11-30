@@ -143,7 +143,7 @@ class StationDoctorTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         with mock.patch.dict("os.environ", {}, clear=True):
             check_storage_paths(report, root)
-        self.assertEqual([item.status for item in report.checks], ["WARN", "WARN"])
+        self.assertEqual([item.status for item in report.checks], ["WARN", "WARN", "WARN"])
         self.assertTrue(all("no path or database was inspected" in item.detail for item in report.checks))
 
     def test_storage_preflight_checks_regular_private_databases_without_changing_bytes(self):
@@ -152,27 +152,29 @@ class StationDoctorTests(unittest.TestCase):
             if os.name == "posix":
                 os.chmod(root, 0o700)
             source = root / "source.sqlite3"
+            monitor = root / "monitor.sqlite3"
             camera = root / "camera.sqlite3"
-            for database in (source, camera):
+            for database in (source, monitor, camera):
                 with closing(sqlite3.connect(database)) as connection:
                     with connection:
                         connection.execute("CREATE TABLE probe (value TEXT)")
-            before = {path: path.read_bytes() for path in (source, camera)}
+            before = {path: path.read_bytes() for path in (source, monitor, camera)}
             environment = {
                 "HORNET3000_EVENT_DB": str(source),
+                "VESPAGUARD_INGEST_DB": str(monitor),
                 "BEEKEEPER_CAMERA_OUTBOX": str(camera),
             }
             report = Report()
             with mock.patch.dict("os.environ", environment, clear=True):
                 check_storage_paths(report, Path(__file__).resolve().parents[1])
             expected = "PASS" if os.name == "posix" else "FAIL"
-            self.assertEqual([item.status for item in report.checks], [expected, expected])
+            self.assertEqual([item.status for item in report.checks], [expected, expected, expected])
             if os.name == "nt":
                 self.assertTrue(report.failed)
                 self.assertTrue(all("NTFS ACLs were not inspected" in item.detail for item in report.checks))
             else:
                 self.assertFalse(report.failed)
-            self.assertEqual({path: path.read_bytes() for path in (source, camera)}, before)
+            self.assertEqual({path: path.read_bytes() for path in (source, monitor, camera)}, before)
             self.assertTrue(all(str(root) not in item.detail for item in report.checks))
 
     def test_storage_preflight_rejects_hard_linked_database_without_disclosing_path(self):
