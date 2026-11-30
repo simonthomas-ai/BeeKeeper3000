@@ -1,9 +1,11 @@
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+
 from camera.outbox import SQLiteOutbox
 from camera.outbox_backup import backup, verify, restore, OutboxBackupError
 
@@ -48,6 +50,17 @@ Set-Acl -LiteralPath $path -AclObject $acl
 
 
 class OutboxBackupTests(unittest.TestCase):
+    def _create_symlink(self, link: Path, target: Path, *, directory: bool = False) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=directory)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlink creation is unavailable on this runner: {exc}")
+
+    def _source(self, root: Path) -> Path:
+        source = root / "source.sqlite3"
+        SQLiteOutbox(str(source))
+        return source
+
     def test_backup_verify_restore_to_new_database(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -92,12 +105,69 @@ class OutboxBackupTests(unittest.TestCase):
     def test_refuses_wrong_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
             wrong = Path(tmp) / "wrong.sqlite3"
-            import sqlite3
             with closing(sqlite3.connect(wrong)) as db:
                 with db:
                     db.execute("CREATE TABLE not_outbox(value TEXT)")
             with self.assertRaises(OutboxBackupError):
                 verify(wrong)
+
+    def test_rejects_parent_traversal_before_normalization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._source(root)
+            target = root / "elsewhere"
+            target.mkdir()
+            link = root / "linked-parent"
+            self._create_symlink(link, target, directory=True)
+            disguised = link / ".." / source.name
+            with self.assertRaises(OutboxBackupError):
+                verify(disguised)
+
+    def test_rejects_parent_traversal_in_backup_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._source(root)
+            target = root / "elsewhere"
+            target.mkdir()
+            link = root / "linked-parent"
+            self._create_symlink(link, target, directory=True)
+            destination = link / ".." / "backup.sqlite3"
+            with self.assertRaises(OutboxBackupError):
+                backup(source, destination)
+            self.assertFalse((root / "backup.sqlite3").exists())
+
+    def test_rejects_symlink_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._source(root)
+            alias = root / "source-link.sqlite3"
+            self._create_symlink(alias, source)
+            with self.assertRaises(OutboxBackupError):
+                verify(alias)
+
+    def test_rejects_hardlinked_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._source(root)
+            alias = root / "source-hardlink.sqlite3"
+            try:
+                os.link(source, alias)
+            except OSError as exc:
+                self.skipTest(f"hardlink creation is unavailable on this runner: {exc}")
+            with self.assertRaises(OutboxBackupError):
+                verify(source)
+
+    def test_rejects_symlinked_sqlite_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._source(root)
+            sidecar = Path(f"{source}-wal")
+            sidecar.unlink(missing_ok=True)
+            target = root / "outside-sidecar"
+            target.write_bytes(b"not a database")
+            self._create_symlink(sidecar, target)
+            with self.assertRaises(OutboxBackupError):
+                verify(source)
 
 
 if __name__ == "__main__":
