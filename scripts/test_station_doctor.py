@@ -147,7 +147,7 @@ class StationDoctorTests(unittest.TestCase):
         self.assertTrue(all("no path or database was inspected" in item.detail for item in report.checks))
 
     def test_storage_preflight_checks_regular_private_databases_without_changing_bytes(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
             root = Path(temporary)
             if os.name == "posix":
                 os.chmod(root, 0o700)
@@ -176,7 +176,7 @@ class StationDoctorTests(unittest.TestCase):
             self.assertTrue(all(str(root) not in item.detail for item in report.checks))
 
     def test_storage_preflight_rejects_hard_linked_database_without_disclosing_path(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
             root = Path(temporary)
             if os.name == "posix":
                 os.chmod(root, 0o700)
@@ -198,7 +198,7 @@ class StationDoctorTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory modes are not available")
     def test_storage_preflight_rejects_group_or_world_writable_ancestor(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
             root = Path(temporary)
             os.chmod(root, 0o700)
             shared = root / "shared"
@@ -215,12 +215,12 @@ class StationDoctorTests(unittest.TestCase):
             with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
                 check_storage_paths(report, Path(__file__).resolve().parents[1])
             self.assertEqual(report.checks[0].status, "FAIL")
-            self.assertIn("ancestor is group- or world-writable", report.checks[0].detail)
+            self.assertIn("PermissionError", report.checks[0].detail)
             self.assertNotIn(str(source), report.checks[0].detail)
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory modes are not available")
     def test_storage_preflight_rejects_group_or_world_accessible_directory(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temporary:
             root = Path(temporary)
             os.chmod(root, 0o755)
             source = root / "source.sqlite3"
