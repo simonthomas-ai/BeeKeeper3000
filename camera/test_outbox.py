@@ -212,6 +212,25 @@ class OutboxTests(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"hard-link creation is unavailable: {type(exc).__name__}")
 
+    def test_rejects_parent_traversal_before_abspath_hides_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_parent = root / "real-parent"
+            nested = real_parent / "nested"
+            nested.mkdir(parents=True)
+            linked_parent = root / "linked-parent"
+            try:
+                linked_parent.symlink_to(nested, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"directory symlink creation is unavailable: {type(exc).__name__}")
+            unsafe_path = linked_parent / ".." / "outbox.sqlite3"
+
+            with self.assertRaisesRegex(ValueError, "parent traversal"):
+                SQLiteOutbox(str(unsafe_path))
+
+            self.assertFalse((real_parent / "outbox.sqlite3").exists())
+            self.assertFalse((root / "outbox.sqlite3").exists())
+
     def test_rejects_hard_linked_database_without_changing_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
