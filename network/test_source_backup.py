@@ -85,7 +85,7 @@ class SourceBackupTests(unittest.TestCase):
         restored = self.root / "restored.sqlite3"
         restore_database(backup, restored)
         self.assertEqual(verify_database(restored)["events"], 1)
-        with sqlite3.connect(restored) as db:
+        with closing(sqlite3.connect(restored)) as db:
             row = db.execute(
                 "SELECT event_id FROM source_events WHERE event_id='backup-test-1'"
             ).fetchone()
