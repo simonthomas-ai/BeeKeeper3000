@@ -23,7 +23,7 @@ class SourceClientTests(unittest.TestCase):
         thread.start()
         try:
             client = SourceApiClient("http://127.0.0.1:%d" % server.server_port, "a" * 32)
-            event = {"id":"camera-1","observed_at":"2026-11-20T00:00:00Z","station_id":"station-1","species":"vespa_velutina_candidate","confidence":0.9,"prey_detected":False}
+            event = {"id":"camera-1","observed_at":"2026-11-20T00:00:00Z","station_id":"station-1","species":"vespa_velutina_candidate","confidence":0.9,"prey_detected":False,"origin":"camera"}
             self.assertTrue(client.send_event(event))
             self.assertEqual(received["path"], "/api/events")
             self.assertEqual(received["key"], "a" * 32)
@@ -54,7 +54,7 @@ class SourceClientTests(unittest.TestCase):
         thread.start()
         try:
             client = SourceApiClient("http://127.0.0.1:%d" % server.server_port, "a" * 32)
-            event = {"id":"camera-redirect","observed_at":"2026-11-20T00:00:00Z","station_id":"station-1","species":"candidate","confidence":0.8,"prey_detected":False}
+            event = {"id":"camera-redirect","observed_at":"2026-11-20T00:00:00Z","station_id":"station-1","species":"candidate","confidence":0.8,"prey_detected":False,"origin":"camera"}
             with self.assertRaises(SourceClientError):
                 client.send_event(event)
             self.assertFalse(followed["value"])
@@ -81,7 +81,7 @@ class SourceClientTests(unittest.TestCase):
         thread.start()
         try:
             client = SourceApiClient("http://127.0.0.1:%d" % server.server_port, "a" * 32)
-            event = {"id":"camera-deleted","observed_at":"2026-11-20T00:00:00Z","station_id":"station-1","species":"candidate","confidence":0.8,"prey_detected":False}
+            event = {"id":"camera-deleted","observed_at":"2026-11-20T00:00:00Z","station_id":"station-1","species":"candidate","confidence":0.8,"prey_detected":False,"origin":"camera"}
             self.assertTrue(client.send_event(event))
             Handler.response_body = b'{"error":"some_other_410"}'
             with self.assertRaises(SourceClientError):
