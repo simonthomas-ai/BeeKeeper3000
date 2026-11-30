@@ -31,6 +31,42 @@ class SourceDeletedError(SourceStoreError):
     """A source event ID was previously erased and cannot be replayed."""
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Return whether a path component is a symlink or supported junction."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        return bool(is_junction()) if callable(is_junction) else False
+    except OSError as exc:
+        raise ValueError("database path components could not be inspected") from exc
+
+
+def _reject_link_components(path: str | Path) -> Path:
+    """Reject symlink/junction components without resolving through them."""
+    candidate = Path(path).expanduser()
+    absolute = Path(os.path.abspath(os.fspath(candidate)))
+    for component in (absolute, *absolute.parents):
+        if _is_link_or_junction(component):
+            raise ValueError("database path must not traverse symbolic links or junctions")
+    return absolute
+
+
+def _reject_unsafe_existing_file(path: str | Path) -> None:
+    """Reject special files and hard links before SQLite can modify them."""
+    candidate = Path(path)
+    try:
+        details = candidate.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise ValueError("database files could not be inspected safely") from exc
+    if not stat.S_ISREG(details.st_mode):
+        raise ValueError("database files and SQLite sidecars must be regular files")
+    if details.st_nlink != 1:
+        raise ValueError("database files and SQLite sidecars must not be hard-linked")
+
+
 class SQLiteSourceEventStore:
     """Append-only source journal. Never evicts unforwarded events to make space."""
 
@@ -41,8 +77,14 @@ class SQLiteSourceEventStore:
             raise ValueError("retention_days must be between 1 and 3650")
         if type(max_rows) is not int or not 100 <= max_rows <= 5_000_000:
             raise ValueError("max_rows must be between 100 and 5000000")
-        target = Path(path).expanduser().resolve()
+        candidate = Path(path).expanduser()
+        # Keep the lexical absolute path: resolve() would follow a symlink
+        # before it could be rejected.
+        target = Path(os.path.abspath(os.fspath(candidate)))
+        _reject_link_components(target)
         target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Re-check after directory creation in case a path component changed.
+        target = _reject_link_components(target)
         self.path = str(target)
         self.retention_days = retention_days
         self.max_rows = max_rows
@@ -51,8 +93,19 @@ class SQLiteSourceEventStore:
         self._secure_files()
 
     def _secure_files(self, check_directory=False):
+        # Validate the database path and every SQLite sidecar on all platforms.
+        # Windows additionally requires explicit NTFS ACLs; this check does not
+        # replace those ACLs.
+        names = (
+            self.path,
+            self.path + "-wal",
+            self.path + "-shm",
+            self.path + "-journal",
+        )
+        for name in names:
+            candidate = _reject_link_components(name)
+            _reject_unsafe_existing_file(candidate)
         if os.name != "posix":
-            # Windows service installations must configure NTFS ACLs explicitly.
             return
         parent = Path(self.path).parent
         if check_directory:
@@ -61,7 +114,7 @@ class SQLiteSourceEventStore:
                 raise PermissionError("source database directory must belong to the service account")
             if stat.S_IMODE(details.st_mode) & 0o077:
                 raise PermissionError("source database directory must be private (mode 0700)")
-        for name in (self.path, self.path + "-wal", self.path + "-shm"):
+        for name in names:
             try:
                 os.chmod(name, 0o600)
             except FileNotFoundError:
@@ -69,6 +122,9 @@ class SQLiteSourceEventStore:
 
     @contextmanager
     def _db(self):
+        # Check before and after SQLite opens the path. This narrows accidental
+        # redirection windows; private directory permissions remain essential.
+        self._secure_files()
         db = sqlite3.connect(self.path, timeout=5)
         try:
             self._secure_files()
