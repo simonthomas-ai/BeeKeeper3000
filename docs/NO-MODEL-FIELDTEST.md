@@ -1,3 +1,48 @@
+# Live-Prüfstand – 30.11.2026, 02:38 CET
+
+> Dieser Abschnitt ist der aktuelle Status für den untenstehenden Feldtest-Leitfaden. Ältere datierte Prüfstände weiter unten sind Historie und dürfen nicht als aktueller Main-/PR-Stand verwendet werden.
+
+## Verifizierte Repository- und CI-Stände
+
+- BeeKeeper3000 main: `04dd0e531acc3bd63d6fa0b2ea193ad997bae8cf`.
+- Beekeeper-Monitor main: `71bbf25a36fc1eec2f54d7594f50ef95c9af6f94`; der Monitor-Pin wurde mit diesem Commit auf den aktuellen BeeKeeper-Main gesetzt.
+- BeeKeeper-Main: Quality Gates [#46330882243](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46330882243), Network Tests [#46330882218](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46330882218), CodeQL [#46330882222](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46330882222) und Supply Chain/SBOM [#46330882262](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46330882262) sind auf exakt diesem Main-Commit erfolgreich.
+- Monitor-Main: Gesamttest [#46331593871](https://github.com/simonthomas-ai/Beekeeper-Monitor/actions/runs/46331593871), Repository-Integration [#46331593858](https://github.com/simonthomas-ai/Beekeeper-Monitor/actions/runs/46331593858) und CodeQL [#46331593857](https://github.com/simonthomas-ai/Beekeeper-Monitor/actions/runs/46331593857) sind auf exakt diesem Main-Commit erfolgreich. Der Cross-Repository-Lauf hat den BeeKeeper-Commit `04dd0e531acc3bd63d6fa0b2ea193ad997bae8cf` ausgecheckt.
+
+## Weiterhin kritische Herkunftslücke
+
+Der aktuelle Main-Code in `network/source_events.py` setzt bei fehlendem `origin` weiterhin `camera` als Standard. Auch `monitor-bridge/bridge.mjs` behandelt ein fehlendes Feld weiterhin als `camera`. Das ist keine Herkunftsbestätigung: alte lokale Medienimporte konnten dasselbe unmarkierte Outbox-Schema verwenden.
+
+Der Draft [BeeKeeper PR #165](https://github.com/simonthomas-ai/BeeKeeper3000/pull/165) enthält die fail-closed-Quarantäne (`legacy_unverified`) und die dazugehörigen Outbox-/Bridge-Änderungen. Aktueller PR-Head: `2f6ee4e07b96c724529cfba2ae58b02dc28bce03`; Compare gegen Main: 11 Commits voraus / 2 zurück; GitHub meldet `mergeable=false`. Die sechs CI-Gruppen waren auf diesem PR-Head erfolgreich, aber die Läufe stammen vor den beiden jüngsten Main-Commits. Nach Synchronisierung müssen sie erneut ausgeführt werden.
+
+**PR #165 bleibt Draft.** Eine geordnet gestoppte, konsistente Stationssicherung und die kontrollierte Altclientprüfung liegen nicht vor. Keine automatische Migration, kein Merge und keine Umklassifizierung alter Ereignisse.
+
+## Backup-Audit: verbesserte Prüfungen, aber kein Stationsnachweis
+
+Main enthält inzwischen:
+- Prüfung auf Symlinks/Junctions, Hardlinks und unsichere bzw. nicht leere SQLite-Sidecars;
+- SQLite `PRAGMA integrity_check(1)` vor dem Auslesen;
+- read-only/immutable Verbindung und reine aggregierte Zählerausgabe.
+
+Das Tool wurde nur mit synthetischen CI-Fixtures geprüft. Es wurde keine reale Stationsdatenbank gelesen. Zwischen Pfadprüfung und SQLite-Öffnung bleibt ein möglicher TOCTOU-Rest; das Tool nur auf einer geschützten, geordnet gestoppten und konsistenten Kopie ausführen. Exitcode 0 ist keine Herkunftsattestierung.
+
+## KI-, Daten- und Hardwarefreigabe
+
+Der aktuelle Monitor-Gesamttest [#46331593871](https://github.com/simonthomas-ai/Beekeeper-Monitor/actions/runs/46331593871) ist als Software-CI erfolgreich, weist im Freigabebericht aber weiterhin `MODEL_STATUS=failure`, `TRAINING_STATUS=failure` und `ANNOTATIONS_STATUS=failure` aus. Die Logs melden 0 Bilder/0 Labels in Train/Val/Test, fehlendes Provenienzmanifest und fehlende `training/reviewed-annotations.json`. Der Trainings-Validator scheitert erwartungsgemäß an dem nicht vorhandenen `datasets/beekeeper/`-Verzeichnis. Das sind Readiness-Blockaden, keine durch grüne CI aufgehobenen Fehler.
+
+Der vollständige geerbte Hornet3000-C++-Quellbaum und ein realer Kamera-/Modell-Producer sind weiterhin nicht integriert; die Referenz-Source-API allein ist keine Kameraanbindung. Keine Gewichte oder Datensätze sind für Runtime/Training freigegeben; alle Modellkandidaten bleiben gesperrt. Keine 99-%-Erkennungsqualität, reale Kamera-Inferenz oder Alarmzustellung nachgewiesen.
+
+## Sicherheits- und Betriebsgrenzen
+
+- Beide öffentlichen Repositories melden für `main` `protected=false`; Branch-Protection/Rulesets sind nicht eingerichtet.
+- Monitor meldet `has_pages=true`, während `pages.yml` nur lokale Prüfung/Staging ohne Upload/Deploy enthält. Die tatsächliche Pages-Quelle ist nicht verifiziert; keine Veröffentlichung aus diesem Audit ausgelöst.
+- Impressum und Datenschutzhinweise enthalten noch Betreiber-/Kontakt-/Rechtsgrundlagen-Platzhalter.
+- Root-Lizenzen und vollständige Rechteketten für geerbten Quellcode, Gewichte und Bilddatensätze fehlen bzw. sind nicht freigegeben. Repository-Lizenzhinweise allein geben keine Gewichts- oder Trainingsbildrechte.
+
+**Zulässig bleibt nur ein beaufsichtigter lokaler No-AI-Test.** Keine Dauer-Inferenz, automatischen Hornissenalarme, öffentliche Ports oder automatische Foto-/GPS-Übertragung.
+
+---
+
 # Feldtest ohne KI-Erkennung
 
 **Zweck:** Einen begrenzten, nicht-inferierenden Stations- und Bedienungs-Feldtest starten, obwohl im BeeKeeper3000-Checkout kein rechtlich und technisch freigegebenes Modell vorliegt. Das ist **keine** Abnahme der automatischen Erkennung und erzeugt keine Kamera-Erkennungsereignisse.
