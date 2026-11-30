@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from camera.outbox import SQLiteOutbox
 from camera.outbox_backup import backup, verify, restore, OutboxBackupError
@@ -75,6 +76,26 @@ class OutboxBackupTests(unittest.TestCase):
             self.assertEqual(SQLiteOutbox(str(restored)).pending(10), [event])
             with self.assertRaises(OutboxBackupError):
                 restore(backup_path, restored)
+
+    def test_backup_opens_live_source_only_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self._source(root)
+            destination = root / "backup.sqlite3"
+            source_uri = source.as_uri() + "?mode=ro"
+
+            with patch("camera.outbox_backup.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                backup(source, destination)
+
+            source_calls = [
+                call for call in connect.call_args_list
+                if call.args and str(call.args[0]) in {str(source), source_uri}
+            ]
+            self.assertEqual(len(source_calls), 2)
+            self.assertTrue(all(
+                str(call.args[0]) == source_uri and call.kwargs.get("uri") is True
+                for call in source_calls
+            ))
 
     def test_backup_restore_preserves_detection_cooldown(self):
         with tempfile.TemporaryDirectory() as tmp:
