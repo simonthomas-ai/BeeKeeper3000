@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 import sys
 import threading
 import types
@@ -153,8 +154,9 @@ class StationDoctorTests(unittest.TestCase):
             source = root / "source.sqlite3"
             camera = root / "camera.sqlite3"
             for database in (source, camera):
-                with sqlite3.connect(database) as connection:
-                    connection.execute("CREATE TABLE probe (value TEXT)")
+                with closing(sqlite3.connect(database)) as connection:
+                    with connection:
+                        connection.execute("CREATE TABLE probe (value TEXT)")
             before = {path: path.read_bytes() for path in (source, camera)}
             environment = {
                 "HORNET3000_EVENT_DB": str(source),
@@ -175,8 +177,9 @@ class StationDoctorTests(unittest.TestCase):
             if os.name == "posix":
                 os.chmod(root, 0o700)
             source = root / "source.sqlite3"
-            with sqlite3.connect(source) as connection:
-                connection.execute("CREATE TABLE probe (value TEXT)")
+            with closing(sqlite3.connect(source)) as connection:
+                with connection:
+                    connection.execute("CREATE TABLE probe (value TEXT)")
             alias = root / "alias.sqlite3"
             try:
                 os.link(source, alias)
