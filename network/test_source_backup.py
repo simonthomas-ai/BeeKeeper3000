@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from network.source_backup import backup_database, restore_database, verify_database
@@ -71,9 +72,14 @@ class SourceBackupTests(unittest.TestCase):
         except (OSError, NotImplementedError) as exc:
             self.skipTest(f"symlink creation is unavailable on this runner: {exc}")
 
+    def _backup_directory(self) -> Path:
+        directory = self.root / "backups"
+        directory.mkdir(mode=0o700)
+        _restrict_windows_test_directory(directory)
+        return directory
+
     def test_backup_and_restore_preserve_events(self):
-        backup = self.root / "backups" / "source-backup.sqlite3"
-        backup.parent.mkdir(mode=0o700)
+        backup = self._backup_directory() / "source-backup.sqlite3"
         backup_database(self.source, backup)
         self.assertEqual(verify_database(backup)["events"], 1)
         restored = self.root / "restored.sqlite3"
@@ -87,8 +93,7 @@ class SourceBackupTests(unittest.TestCase):
 
     def test_backup_restore_preserves_tombstone_against_deleted_event_replay(self):
         self.assertTrue(self.store.delete("backup-test-1"))
-        backup = self.root / "backups" / "source-erasure-backup.sqlite3"
-        backup.parent.mkdir(mode=0o700)
+        backup = self._backup_directory() / "source-erasure-backup.sqlite3"
         backup_database(self.source, backup)
         restored = self.root / "restored-erasure.sqlite3"
         restore_database(backup, restored)
@@ -110,8 +115,9 @@ class SourceBackupTests(unittest.TestCase):
 
     def test_rejects_non_source_database(self):
         invalid = self.root / "not-source.sqlite3"
-        with sqlite3.connect(invalid) as db:
-            db.execute("CREATE TABLE unrelated (id INTEGER)")
+        with closing(sqlite3.connect(invalid)) as db:
+            with db:
+                db.execute("CREATE TABLE unrelated (id INTEGER)")
         with self.assertRaises(sqlite3.DatabaseError):
             verify_database(invalid)
 
