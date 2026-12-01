@@ -229,6 +229,26 @@ class StationDoctorTests(unittest.TestCase):
         check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
         self.assertEqual(check.status, "FAIL")
 
+    def test_storage_preflight_rejects_regular_orphaned_sqlite_sidecars(self):
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(sidecar=suffix):
+                with tempfile.TemporaryDirectory() as tmp:
+                    parent = Path(tmp) / "private"
+                    parent.mkdir()
+                    database = parent / "missing.sqlite3"
+                    sidecar = Path(str(database) + suffix)
+                    sidecar.write_bytes(b"synthetic-orphan")
+                    if os.name == "posix":
+                        parent.chmod(0o700)
+                        sidecar.chmod(0o600)
+                    report = Report()
+                    check_storage_paths(report, {"HORNET3000_EVENT_DB": str(database)})
+                    check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+                    self.assertEqual(check.status, "FAIL")
+                    self.assertIn("sidecar exists without its database", check.detail)
+                    self.assertFalse(database.exists())
+                    self.assertEqual(sidecar.read_bytes(), b"synthetic-orphan")
+
     def test_storage_preflight_rejects_orphan_symlinked_sqlite_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp) / "private"
