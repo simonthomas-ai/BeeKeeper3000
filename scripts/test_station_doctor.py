@@ -222,5 +222,34 @@ class StationDoctorTests(unittest.TestCase):
             self.assertNotIn(str(target), check.detail)
 
 
+    def test_storage_preflight_rejects_root_level_target(self):
+        target = Path(Path.cwd().anchor) / "station.sqlite3"
+        report = Report()
+        check_storage_paths(report, {"HORNET3000_EVENT_DB": str(target)})
+        check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+        self.assertEqual(check.status, "FAIL")
+
+    def test_storage_preflight_rejects_orphan_symlinked_sqlite_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "private"
+            parent.mkdir()
+            sidecar_target = parent / "unrelated.bin"
+            sidecar_target.write_bytes(b"synthetic")
+            database = parent / "missing.sqlite3"
+            sidecar = Path(str(database) + "-wal")
+            try:
+                sidecar.symlink_to(sidecar_target)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation unavailable: {type(exc).__name__}")
+            if os.name == "posix":
+                parent.chmod(0o700)
+                sidecar_target.chmod(0o600)
+            report = Report()
+            check_storage_paths(report, {"HORNET3000_EVENT_DB": str(database)})
+            check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+            self.assertEqual(check.status, "FAIL")
+            self.assertFalse(database.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
