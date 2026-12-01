@@ -181,7 +181,7 @@ def check_bridge_config(report: Report) -> None:
         report.add("Bridge checkpoint path", "WARN", "BRIDGE_STATE_FILE is not visible in this shell; verify persistent protected storage")
 
 
-def _sqlite_sidecar_issue(candidate: Path) -> tuple[str | None, bool]:
+def _sqlite_sidecar_issue(candidate: Path, *, database_missing: bool = False) -> tuple[str | None, bool]:
     """Inspect existing SQLite sidecars without opening or creating any file."""
     group_access = False
     for suffix in ("-wal", "-shm", "-journal"):
@@ -192,6 +192,8 @@ def _sqlite_sidecar_issue(candidate: Path) -> tuple[str | None, bool]:
             continue
         except OSError:
             return "SQLite sidecar metadata could not be inspected", False
+        if database_missing:
+            return "SQLite sidecar exists without its database", False
         is_reparse = bool(getattr(metadata, "st_file_attributes", 0) & 0x400)
         if stat.S_ISLNK(metadata.st_mode) or is_reparse:
             return "SQLite sidecar is a symbolic link or reparse point", False
@@ -234,7 +236,7 @@ def _storage_target_status(raw_path: str, *, sqlite: bool = False) -> tuple[str,
         except FileNotFoundError:
             if is_target:
                 if sqlite:
-                    issue, sidecar_group_access = _sqlite_sidecar_issue(candidate)
+                    issue, sidecar_group_access = _sqlite_sidecar_issue(candidate, database_missing=True)
                     if issue:
                         return "FAIL", issue
                     group_access = group_access or sidecar_group_access
