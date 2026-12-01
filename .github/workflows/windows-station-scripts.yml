@@ -5,6 +5,7 @@ on:
     paths:
       - "scripts/**"
       - "docs/STATION-QUICKSTART-WINDOWS.md"
+      - "docs/STATION-DOCTOR.md"
       - ".github/workflows/windows-station-scripts.yml"
   pull_request:
     paths:

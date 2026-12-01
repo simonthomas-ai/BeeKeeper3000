@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import urllib.error
@@ -180,6 +181,136 @@ def check_bridge_config(report: Report) -> None:
         report.add("Bridge checkpoint path", "WARN", "BRIDGE_STATE_FILE is not visible in this shell; verify persistent protected storage")
 
 
+def _sqlite_sidecar_issue(candidate: Path, *, database_missing: bool = False) -> tuple[str | None, bool]:
+    """Inspect existing SQLite sidecars without opening or creating any file."""
+    group_access = False
+    for suffix in ("-wal", "-shm", "-journal"):
+        sidecar = Path(str(candidate) + suffix)
+        try:
+            metadata = sidecar.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return "SQLite sidecar metadata could not be inspected", False
+        if database_missing:
+            return "SQLite sidecar exists without its database", False
+        is_reparse = bool(getattr(metadata, "st_file_attributes", 0) & 0x400)
+        if stat.S_ISLNK(metadata.st_mode) or is_reparse:
+            return "SQLite sidecar is a symbolic link or reparse point", False
+        if not stat.S_ISREG(metadata.st_mode):
+            return "SQLite sidecar is not a regular file", False
+        if int(getattr(metadata, "st_nlink", 1)) != 1:
+            return "SQLite sidecar has multiple hard links", False
+        if os.name == "posix":
+            mode = stat.S_IMODE(metadata.st_mode)
+            if mode & 0o007:
+                return "SQLite sidecar grants permissions to other users", False
+            if mode & 0o070:
+                group_access = True
+    return None, group_access
+
+
+def _storage_target_status(raw_path: str, *, sqlite: bool = False) -> tuple[str, str]:
+    """Inspect storage-path metadata only; never open, create, chmod or resolve it."""
+    try:
+        candidate = Path(raw_path).expanduser()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return "FAIL", "configured storage path is invalid"
+
+    if any(part == ".." for part in candidate.parts):
+        return "FAIL", "parent traversal is not permitted"
+    if not candidate.is_absolute():
+        return "WARN", "relative path is working-directory dependent; no metadata inspected"
+    parts = candidate.parts
+    if len(parts) < 3:
+        return "FAIL", "storage target must be inside a dedicated data directory"
+
+    current = Path(parts[0])
+    group_access = False
+    windows_acl_unchecked = os.name != "posix"
+    for index, part in enumerate(parts[1:]):
+        current = current / part
+        is_target = index == len(parts[1:]) - 1
+        try:
+            metadata = current.lstat()
+        except FileNotFoundError:
+            if is_target:
+                if sqlite:
+                    issue, sidecar_group_access = _sqlite_sidecar_issue(candidate, database_missing=True)
+                    if issue:
+                        return "FAIL", issue
+                    group_access = group_access or sidecar_group_access
+                if windows_acl_unchecked:
+                    return "WARN", "target is absent; path metadata checked, Windows ACLs need separate review"
+                if group_access:
+                    return "WARN", "target is absent; existing group-accessible sidecars need service-account review"
+                return "WARN", "target is not present; no file was created or opened"
+            return "WARN", "a parent directory is not present; no directory was created"
+        except OSError:
+            return "FAIL", "filesystem metadata could not be inspected"
+
+        is_reparse = bool(getattr(metadata, "st_file_attributes", 0) & 0x400)
+        if stat.S_ISLNK(metadata.st_mode) or is_reparse:
+            return "FAIL", "symbolic links and reparse points are not permitted"
+
+        if is_target:
+            if not stat.S_ISREG(metadata.st_mode):
+                return "FAIL", "storage target is not a regular file"
+            if int(getattr(metadata, "st_nlink", 1)) != 1:
+                return "FAIL", "storage target has multiple hard links"
+            if os.name == "posix":
+                mode = stat.S_IMODE(metadata.st_mode)
+                if mode & 0o007:
+                    return "FAIL", "storage file grants permissions to other users"
+                if mode & 0o070:
+                    group_access = True
+            if sqlite:
+                issue, sidecar_group_access = _sqlite_sidecar_issue(candidate)
+                if issue:
+                    return "FAIL", issue
+                group_access = group_access or sidecar_group_access
+            break
+
+        if not stat.S_ISDIR(metadata.st_mode):
+            return "FAIL", "a storage parent component is not a directory"
+        if os.name == "posix":
+            mode = stat.S_IMODE(metadata.st_mode)
+            if mode & stat.S_IWOTH and not mode & stat.S_ISVTX:
+                return "FAIL", "a storage parent is world-writable without a sticky bit"
+            if index == len(parts[1:]) - 2:
+                if mode & 0o007:
+                    return "FAIL", "the storage directory grants access to other users"
+                if mode & 0o070:
+                    group_access = True
+            elif mode & stat.S_IWGRP:
+                group_access = True
+
+    if windows_acl_unchecked:
+        return "WARN", "path, reparse-point and link-count metadata checked; Windows ACLs need separate review"
+    if group_access:
+        return "WARN", "path metadata is valid; group access must be checked against the service account"
+    return "PASS", "path metadata and private POSIX permission checks passed"
+
+
+def check_storage_paths(report: Report, environ=None) -> None:
+    """Check configured station storage paths without reading file contents."""
+    env = os.environ if environ is None else environ
+    configured = (
+        ("HORNET3000_EVENT_DB", True),
+        ("VESPAGUARD_INGEST_DB", True),
+        ("BEEKEEPER_CAMERA_OUTBOX", True),
+        ("BRIDGE_STATE_FILE", False),
+    )
+    for variable, sqlite in configured:
+        raw_path = str(env.get(variable, "")).strip()
+        name = "Station storage " + variable
+        if not raw_path:
+            report.add(name, "WARN", "not configured in this process; path was not inspected")
+            continue
+        status, detail = _storage_target_status(raw_path, sqlite=sqlite)
+        report.add(name, status, detail)
+
+
 def check_services(report: Report, source_url: str, monitor_ingest_url: str) -> None:
     source_key = os.environ.get("HORNET3000_API_KEY", "")
     monitor_token = os.environ.get("BEEKEEPER_MONITOR_INGEST_TOKEN") or os.environ.get("VESPAGUARD_INGEST_TOKEN", "")
@@ -349,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     check_repositories(report, root, monitor)
     check_versions(report)
     check_bridge_config(report)
+    check_storage_paths(report)
     check_services(report, args.source_url, args.monitor_ingest_url)
     check_model(report, root, args.model_manifest, no_model=args.no_model)
     if args.test_camera:
