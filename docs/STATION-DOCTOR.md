@@ -25,6 +25,22 @@ The source API and Monitor checks use read-only GET requests to literal loopback
 
 Set \`BRIDGE_REQUIRE_CURSOR=true\` and a persistent \`BRIDGE_STATE_FILE\` for the bridge configuration check. The doctor deliberately fails when the lossy latest-only compatibility mode is enabled.
 
+
+## Read-only storage-path inspection
+
+The doctor inspects the configured paths below using filesystem metadata only:
+
+- HORNET3000_EVENT_DB
+- VESPAGUARD_INGEST_DB
+- BEEKEEPER_CAMERA_OUTBOX
+- BRIDGE_STATE_FILE
+
+It rejects parent-traversal segments, symbolic links/reparse points, non-regular targets, multiple hard links, unsafe POSIX permissions for other users, and unsafe existing SQLite sidecars (-wal, -shm, -journal). It does not open a database, read file contents, create directories, change permissions, or print the configured path. An unset variable or absent target is reported as WARN, not silently treated as a successful inspection.
+
+On Windows the doctor can inspect reparse-point and link-count metadata, but it does not claim to validate NTFS ACLs. Review the actual state and backup directories with Get-Acl and run the protected backup/restore preflight. POSIX group access is reported as a warning because the doctor cannot determine whether every member of that group is an approved service operator.
+
+These checks are a read-only preflight, not a race-free guarantee against a concurrent process changing the directory after inspection. Keep station data directories private and stop the station before any manual backup/restore operation.
+
 ## Optional checks
 
 Model manifest, ONNX CPU runtime and a synthetic inference smoke test:
