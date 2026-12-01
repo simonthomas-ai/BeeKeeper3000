@@ -1,5 +1,7 @@
 import json
+import os
 import sys
+import tempfile
 import threading
 import types
 import unittest
@@ -7,7 +9,7 @@ from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from station_doctor import Report, _is_loopback_url, _request, _version, check_bridge_config, check_model, parse_args
+from station_doctor import Report, _is_loopback_url, _request, _version, check_bridge_config, check_model, check_storage_paths, parse_args
 
 
 class StationDoctorTests(unittest.TestCase):
@@ -132,6 +134,92 @@ class StationDoctorTests(unittest.TestCase):
         self.assertEqual(report.checks[-1].name, "ONNX CPU inference smoke test")
         self.assertEqual(report.checks[-1].status, "FAIL")
         self.assertNotIn("private local detail", report.checks[-1].detail)
+
+
+    def test_storage_preflight_warns_for_unconfigured_paths(self):
+        report = Report()
+        check_storage_paths(report, {})
+        self.assertEqual(len(report.checks), 4)
+        self.assertTrue(all(item.status == "WARN" for item in report.checks))
+        self.assertFalse(report.failed)
+
+    def test_storage_preflight_warns_for_missing_target_without_creating_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "private"
+            parent.mkdir()
+            if os.name == "posix":
+                parent.chmod(0o700)
+            target = parent / "source.sqlite3"
+            report = Report()
+            check_storage_paths(report, {"HORNET3000_EVENT_DB": str(target)})
+            check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+            self.assertEqual(check.status, "WARN")
+            self.assertFalse(target.exists())
+            self.assertNotIn(str(target), check.detail)
+
+    def test_storage_preflight_rejects_parent_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "private" / ".." / "outside.sqlite3"
+            report = Report()
+            check_storage_paths(report, {"HORNET3000_EVENT_DB": str(target)})
+            check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+            self.assertEqual(check.status, "FAIL")
+            self.assertNotIn(str(target), check.detail)
+
+    def test_storage_preflight_rejects_symlinked_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "private"
+            parent.mkdir()
+            target = parent / "real.sqlite3"
+            target.write_bytes(b"synthetic")
+            alias = parent / "alias.sqlite3"
+            try:
+                alias.symlink_to(target)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlink creation unavailable: {type(exc).__name__}")
+            if os.name == "posix":
+                parent.chmod(0o700)
+                target.chmod(0o600)
+            report = Report()
+            check_storage_paths(report, {"HORNET3000_EVENT_DB": str(alias)})
+            check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+            self.assertEqual(check.status, "FAIL")
+
+    def test_storage_preflight_rejects_hard_linked_target(self):
+        if not hasattr(os, "link"):
+            self.skipTest("hard links are unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "private"
+            parent.mkdir()
+            target = parent / "real.sqlite3"
+            target.write_bytes(b"synthetic")
+            alias = parent / "alias.sqlite3"
+            try:
+                os.link(target, alias)
+            except OSError as exc:
+                self.skipTest(f"hard-link creation unavailable: {type(exc).__name__}")
+            if os.name == "posix":
+                parent.chmod(0o700)
+                target.chmod(0o600)
+            report = Report()
+            check_storage_paths(report, {"HORNET3000_EVENT_DB": str(alias)})
+            check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+            self.assertEqual(check.status, "FAIL")
+
+    def test_storage_preflight_accepts_private_existing_database_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "private"
+            parent.mkdir()
+            target = parent / "source.sqlite3"
+            target.write_bytes(b"synthetic")
+            if os.name == "posix":
+                parent.chmod(0o700)
+                target.chmod(0o600)
+            report = Report()
+            check_storage_paths(report, {"HORNET3000_EVENT_DB": str(target)})
+            check = next(item for item in report.checks if item.name.endswith("HORNET3000_EVENT_DB"))
+            self.assertIn(check.status, ("PASS", "WARN"))
+            self.assertNotIn(str(target), check.detail)
 
 
 if __name__ == "__main__":
