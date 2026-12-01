@@ -246,7 +246,7 @@ class StationDoctorTests(unittest.TestCase):
                 with mock.patch.dict("os.environ", {"HORNET3000_EVENT_DB": str(source)}, clear=True):
                     check_storage_paths(report, Path(__file__).resolve().parents[1])
             self.assertEqual(report.checks[0].status, "FAIL")
-            self.assertIn("PermissionError", report.checks[0].detail)
+            self.assertIn("UnsafeBackupPath", report.checks[0].detail)
             self.assertNotIn(str(source), report.checks[0].detail)
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory modes are not available")
