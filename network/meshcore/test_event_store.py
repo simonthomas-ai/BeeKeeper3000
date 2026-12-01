@@ -114,6 +114,60 @@ class MeshCorePersistentStoreTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.db_path)).st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(os.stat(self.db_path).st_mode), 0o600)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink semantics required")
+    def test_rejects_symlink_database_before_sqlite_open(self):
+        link_path = self.db_path + ".link"
+        os.symlink(self.db_path, link_path)
+        with self.assertRaises(PermissionError):
+            SQLiteMeshCoreEventStore(link_path, retention_days=30, max_rows=1000)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX hard-link semantics required")
+    def test_rejects_hardlinked_database_before_sqlite_open(self):
+        alias_path = self.db_path + ".alias"
+        os.link(self.db_path, alias_path)
+        with self.assertRaises(PermissionError):
+            SQLiteMeshCoreEventStore(alias_path, retention_days=30, max_rows=1000)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink semantics required")
+    def test_rejects_symlinked_parent_directory(self):
+        real_parent = os.path.join(self.tmp.name, "real-parent")
+        os.mkdir(real_parent, 0o700)
+        linked_parent = os.path.join(self.tmp.name, "linked-parent")
+        os.symlink(real_parent, linked_parent)
+        with self.assertRaises(PermissionError):
+            SQLiteMeshCoreEventStore(
+                os.path.join(linked_parent, "events.sqlite3"),
+                retention_days=30,
+                max_rows=1000,
+            )
+        self.assertFalse(os.path.exists(os.path.join(real_parent, "events.sqlite3")))
+
+    def test_rejects_orphaned_sqlite_sidecar(self):
+        orphan_path = os.path.join(self.tmp.name, "private", "orphan.sqlite3-wal")
+        with open(orphan_path, "wb") as stream:
+            stream.write(b"synthetic")
+        database_path = orphan_path.removesuffix("-wal")
+        with self.assertRaises(PermissionError):
+            SQLiteMeshCoreEventStore(database_path, retention_days=30, max_rows=1000)
+        self.assertFalse(os.path.exists(database_path))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink semantics required")
+    def test_rejects_symlinked_sqlite_sidecar(self):
+        database_path = os.path.join(self.tmp.name, "private", "sidecar.sqlite3")
+        with open(database_path, "wb") as stream:
+            stream.write(b"")
+        os.symlink(self.db_path, database_path + "-wal")
+        with self.assertRaises(PermissionError):
+            SQLiteMeshCoreEventStore(database_path, retention_days=30, max_rows=1000)
+
+    def test_rejects_parent_traversal_without_creating_target(self):
+        unsafe_path = os.path.join(
+            self.tmp.name, "private", "..", "outside", "events.sqlite3"
+        )
+        with self.assertRaises(PermissionError):
+            SQLiteMeshCoreEventStore(unsafe_path, retention_days=30, max_rows=1000)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "outside")))
+
     def test_receiver_resolves_station_and_store_persists_local_bearing(self):
         station_hash = hashlib.sha256(b"station-east").digest()[:16].hex()
         registry = StationRegistry({
