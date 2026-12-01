@@ -115,6 +115,29 @@ class MeshCorePersistentStoreTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(self.db_path).st_mode), 0o600)
 
     @unittest.skipUnless(os.name == "posix", "POSIX directory permission semantics required")
+    def test_rejects_group_or_world_writable_ancestor_before_creating_database(self):
+        for mode in (0o770, 0o707):
+            with self.subTest(mode=oct(mode)):
+                shared = os.path.join(self.tmp.name, f"shared-{mode:o}")
+                os.mkdir(shared)
+                os.chmod(shared, mode)
+                private = os.path.join(shared, "private")
+                database = os.path.join(private, "events.sqlite3")
+                with self.assertRaises(PermissionError):
+                    SQLiteMeshCoreEventStore(database, retention_days=30, max_rows=1000)
+                self.assertFalse(os.path.exists(private))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX sticky-bit semantics required")
+    def test_allows_sticky_shared_ancestor_with_private_database_directory(self):
+        shared = os.path.join(self.tmp.name, "sticky-shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o1777)
+        database = os.path.join(shared, "private", "events.sqlite3")
+        store = SQLiteMeshCoreEventStore(database, retention_days=30, max_rows=1000)
+        self.assertEqual(store.count(), 0)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(database)).st_mode), 0o700)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory permission semantics required")
     def test_rejects_insecure_parent_before_creating_database(self):
         parent = os.path.join(self.tmp.name, "shared-parent")
         os.mkdir(parent, 0o755)

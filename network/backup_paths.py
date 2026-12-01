@@ -29,6 +29,27 @@ def _is_link_or_junction(path: Path) -> bool:
         raise UnsafeBackupPath("backup path components could not be inspected") from exc
 
 
+def _reject_writable_ancestors(path: Path) -> None:
+    """Reject existing group/world-writable directories unless sticky-bit protected."""
+    if os.name != "posix":
+        return
+    for component in (path, *path.parents):
+        try:
+            details = component.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise UnsafeBackupPath("backup directory permissions could not be inspected") from exc
+        if not stat.S_ISDIR(details.st_mode):
+            continue
+        writable = details.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        sticky = details.st_mode & stat.S_ISVTX
+        if writable and not sticky:
+            raise UnsafeBackupPath(
+                "backup path must not traverse group/world-writable directories without a sticky bit"
+            )
+
+
 def reject_link_components(path: str | os.PathLike) -> Path:
     """Return an absolute lexical path after rejecting traversal and linked components."""
     candidate = Path(path).expanduser()
@@ -43,6 +64,7 @@ def reject_link_components(path: str | os.PathLike) -> Path:
     for component in (absolute, *absolute.parents):
         if _is_link_or_junction(component):
             raise UnsafeBackupPath("backup path must not traverse symbolic links or junctions")
+    _reject_writable_ancestors(absolute)
     return absolute
 
 
