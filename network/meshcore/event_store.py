@@ -52,14 +52,11 @@ class SQLiteMeshCoreEventStore:
             target = reject_link_components(Path(path).expanduser())
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             target = reject_link_components(target)
-            target = prepare_sqlite_storage(target)
         except (OSError, TypeError, ValueError):
             raise PermissionError("database path or SQLite sidecars are unsafe") from None
 
-        self.path = str(target)
-        self.retention_days = retention_days
-        self.max_rows = max_rows
-
+        # Validate the parent before prepare_sqlite_storage can create a file.
+        # A rejected shared directory must remain untouched by the preflight.
         if os.name == "posix":
             try:
                 parent = target.parent.lstat()
@@ -71,6 +68,15 @@ class SQLiteMeshCoreEventStore:
                 raise PermissionError("database directory must be owned by the service account")
             if stat.S_IMODE(parent.st_mode) & 0o077:
                 raise PermissionError("database directory must be private (mode 0700)")
+
+        try:
+            target = prepare_sqlite_storage(target)
+        except (OSError, TypeError, ValueError):
+            raise PermissionError("database path or SQLite sidecars are unsafe") from None
+
+        self.path = str(target)
+        self.retention_days = retention_days
+        self.max_rows = max_rows
 
         self._initialize()
         self._secure_files()
