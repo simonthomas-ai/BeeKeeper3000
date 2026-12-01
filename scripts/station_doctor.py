@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import urllib.error
@@ -180,6 +181,68 @@ def check_bridge_config(report: Report) -> None:
         report.add("Bridge checkpoint path", "WARN", "BRIDGE_STATE_FILE is not visible in this shell; verify persistent protected storage")
 
 
+def check_storage_paths(report: Report, root: Path) -> None:
+    """Inspect configured SQLite paths without opening databases or changing files."""
+    configured = (
+        ("Source journal storage", "HORNET3000_EVENT_DB"),
+        ("Monitor receiver storage", "VESPAGUARD_INGEST_DB"),
+        ("Camera outbox storage", "BEEKEEPER_CAMERA_OUTBOX"),
+    )
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from network.backup_paths import validate_sqlite_storage
+    except Exception as exc:
+        for label, _ in configured:
+            report.add(label, "FAIL", f"read-only path validator unavailable ({type(exc).__name__})")
+        return
+
+    for label, variable in configured:
+        value = os.environ.get(variable, "").strip()
+        if not value:
+            report.add(label, "WARN", f"{variable} is not configured in this process; no path or database was inspected")
+            continue
+        try:
+            database = validate_sqlite_storage(value)
+            parent = database.parent
+            if os.name == "nt":
+                report.add(
+                    label,
+                    "FAIL",
+                    "database and sidecar link/type checks passed, but NTFS ACLs were not inspected; manual service-account ACL review is required; no database contents opened",
+                )
+                continue
+            current = parent
+            while True:
+                details = current.lstat()
+                if not stat.S_ISDIR(details.st_mode):
+                    raise PermissionError("a storage path component is not a real directory")
+                mode = stat.S_IMODE(details.st_mode)
+                if current == parent:
+                    if details.st_uid != os.getuid():
+                        raise PermissionError("storage directory owner differs from the current service account")
+                    if mode & 0o077:
+                        raise PermissionError("storage directory permissions are broader than 0700")
+                elif mode & 0o022:
+                    raise PermissionError("a storage path ancestor is group- or world-writable")
+                if current.parent == current:
+                    break
+                current = current.parent
+            report.add(
+                label,
+                "PASS",
+                "database and SQLite sidecars are regular single-link files; parent directory is private and owned by the current account; no database contents opened",
+            )
+        except FileNotFoundError:
+            report.add(label, "FAIL", "configured database or parent directory is missing; no database contents opened")
+        except Exception as exc:
+            report.add(
+                label,
+                "FAIL",
+                f"read-only storage preflight failed ({type(exc).__name__}); path and database contents omitted",
+            )
+
+
 def check_services(report: Report, source_url: str, monitor_ingest_url: str) -> None:
     source_key = os.environ.get("HORNET3000_API_KEY", "")
     monitor_token = os.environ.get("BEEKEEPER_MONITOR_INGEST_TOKEN") or os.environ.get("VESPAGUARD_INGEST_TOKEN", "")
@@ -349,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
     check_repositories(report, root, monitor)
     check_versions(report)
     check_bridge_config(report)
+    check_storage_paths(report, root)
     check_services(report, args.source_url, args.monitor_ingest_url)
     check_model(report, root, args.model_manifest, no_model=args.no_model)
     if args.test_camera:

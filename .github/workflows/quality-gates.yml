@@ -103,6 +103,10 @@ jobs:
         run: python -m pip install --disable-pip-version-check --requirement camera/requirements.txt
       - name: Check Windows Python environment
         run: python -m pip check
+      - name: Run source journal backup path safety tests on Windows
+        run: python -m unittest network.test_source_backup -v
+      - name: Run read-only station doctor storage preflight tests on Windows
+        run: python -m unittest discover -s scripts -p 'test_station_doctor.py' -v
       - name: Parse the Windows camera launcher without executing it
         shell: pwsh
         run: |

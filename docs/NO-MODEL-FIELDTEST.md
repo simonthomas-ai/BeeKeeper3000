@@ -27,9 +27,10 @@ Er startet ausdrücklich **nicht** `camera.runtime`, führt keine Inferenz aus, 
 ## Datenfluss- und Sicherheitsgrenzen
 
 **Verifizierter Stand 30.11.2026**
-- BeeKeeper3000-Main: `255cf16551692fc2052b6235d4a654e262eefdc3`.
-- Beekeeper-Monitor-Main: `0e6f2bc3f8a3a0e060b6911f31f60ad2e877fcd2` (Dokumentations-Merge nach dem zuvor getesteten Softwarestand).
-- Der Monitor-Integrationslauf [#46366149252](https://github.com/simonthomas-ai/Beekeeper-Monitor/actions/runs/46366149252) hat BeeKeeper-Main `255cf165` ausgecheckt und 205 **synthetische** Ereignisse über SQLite-Outbox/Source-API/Bridge/Monitor verarbeitet. Das belegt den lokalen Softwarevertrag, nicht eine reale Kamera oder KI-Inferenz.
+- BeeKeeper3000-Main: `d2ce1e6c7104cf4b2cca42a898d24ad4602f7fc2`.
+- Beekeeper-Monitor-Main: `f03cfd97a0d09ecf43c999603dec7e6593d16409`.
+- Der Vergleich von BeeKeeper-Main `255cf165` zu `d2ce1e6c` enthält nur die Aktualisierung dieses Feldtestdokuments; der Runtime-Code ist in diesen beiden Commits unverändert.
+- Monitor PR [#414](https://github.com/simonthomas-ai/Beekeeper-Monitor/pull/414) aktualisiert die Cross-Repository-Pins auf exakt `d2ce1e6c`; der PR ist noch nicht gemergt. Sein Integrationslauf [#46471833326](https://github.com/simonthomas-ai/Beekeeper-Monitor/actions/runs/46471833326) hat 205 **synthetische** Ereignisse über SQLite-Outbox/Source-API/Bridge/Monitor verarbeitet; 32 Source-API-Tests, 77 Python-Vertrags-/Integrationstests, 37 Node-Bridge-Tests und 2 HTTP-Smoke-Tests waren erfolgreich. Das belegt nur den lokalen Softwarevertrag, nicht eine reale Kamera oder KI-Inferenz.
 
 ### Herkunft von Source-API-Ereignissen
 
@@ -44,9 +45,10 @@ Die kameraeigene Main-Outbox `camera/outbox.py` verlangt bereits das strikte Sie
 
 ### Offene Herkunfts- und Pfadsicherheitsarbeiten
 
-- [BeeKeeper PR #165](https://github.com/simonthomas-ai/BeeKeeper3000/pull/165): Head `19516f0734c8708ee0c7a69a99f531222775e958`, 22 Commits voraus / 1 zurück, Vergleich divergent. Fünf sichtbare CI-Gruppen auf diesem exakten Head waren erfolgreich: Network [#46357060383](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46357060383), Supply Chain [#46357060399](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46357060399), Windows Launcher [#46357060351](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46357060351), Quality Gates [#46357060395](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46357060395) und CodeQL [#46357060424](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46357060424). Der PR bleibt Draft; vor Merge sind eine konsistente Stationssicherung und die Altclientprüfung erforderlich.
-- [BeeKeeper PR #181](https://github.com/simonthomas-ai/BeeKeeper3000/pull/181) härtet das Source-Journal gegen Symlink-/Junction-, Hardlink-, Sonderdatei- und `..`-Pfadumgehungen. Aktueller Head `4bbf0785afeea03854311f6d4051ba52013bf5c4`; Network, Quality Gates und CodeQL [#46414340700](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46414340700), [#46414340746](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46414340746), [#46414340816](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46414340816) erfolgreich.
-- [BeeKeeper PR #182](https://github.com/simonthomas-ai/BeeKeeper3000/pull/182) härtet die Kamera-Outbox gegen dieselben `..`-Normalisierungsumgehungen sowie Hardlinks und Sonderdateien. Aktueller Head `0594ea68657bdccb26650cb576e304b63b0dec8e`; Quality Gates, Network, Supply Chain und CodeQL [#46414346557](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46414346557), [#46414346590](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46414346590), [#46414346514](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46414346514), [#46414346477](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46414346477) erfolgreich.
+- [BeeKeeper PR #165](https://github.com/simonthomas-ai/BeeKeeper3000/pull/165): Head `19516f0734c8708ee0c7a69a99f531222775e958`, weiterhin divergent/nicht mergebar. Erst nach Stationssicherung und Altclientprüfung synchronisieren.
+- [BeeKeeper PR #181](https://github.com/simonthomas-ai/BeeKeeper3000/pull/181): Source-Journal-Pfadschutz; Head `4bbf0785afeea03854311f6d4051ba52013bf5c4`; Network, Quality Gates und CodeQL erfolgreich. Main enthält weiterhin `Path.resolve()` vor der Prüfung.
+- [BeeKeeper PR #182](https://github.com/simonthomas-ai/BeeKeeper3000/pull/182): Kamera-Outbox-Pfadschutz; Head `0594ea68657bdccb26650cb576e304b63b0dec8e`; Quality Gates, Network, Supply Chain und CodeQL erfolgreich.
+- [BeeKeeper PR #184](https://github.com/simonthomas-ai/BeeKeeper3000/pull/184): gemeinsamer SQLite-Backup-/Restore-Pfadschutz plus read-only Stations-Preflight; Code-Head `d8c7324992fbf0ee194856e81b6d3476f8893ed9`; der aktuelle PR-Zweig enthält zusätzlich nur Dokumentationsaktualisierungen. Quality Gates [#46478107944](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46478107944), Network [#46478107970](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46478107970), Windows Launcher [#46478108086](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46478108086), Supply Chain [#46478108029](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46478108029) und CodeQL [#46478108008](https://github.com/simonthomas-ai/BeeKeeper3000/actions/runs/46478108008) erfolgreich. PR #184 bleibt Draft; kein realer Stationspfad oder NTFS-ACL wurde geprüft.
 
 PR #181 und #182 sind **nicht** in Main gemergt. Die Pfadprüfungen sind keine vollständige race-freie `openat/O_NOFOLLOW`-Garantie. Vor einer Stationsmigration müssen tatsächliche Datenbankpfade, private POSIX-Verzeichnisrechte und Windows-NTFS-ACLs geprüft werden. Keine laufende Produktionsdatenbank für diese Prüfung öffnen.
 
@@ -136,6 +138,27 @@ Den Kameratest nach einem Frame beenden; den lokalen PWA-Webserver mit `Ctrl+C` 
 ```sh
 sudo systemctl stop beekeeper-bridge beekeeper-source-api beekeeper-monitor
 ```
+
+## Read-only SQLite-Pfadvorprüfung (Änderung in PR #184, noch nicht in Main)
+
+Der Draft PR #184 erweitert `scripts/station_doctor.py` um eine rein lesende Metadatenprüfung für die konfigurierten Datenbankpfade:
+
+- `HORNET3000_EVENT_DB`: Source-Journal.
+- `BEEKEEPER_CAMERA_OUTBOX`: Kamera-Outbox.
+- Vorhandene `-wal`, `-shm` und `-journal`-Dateien werden mitgeprüft.
+- Parent-Traversal, Symlinks/Junctions, Sonderdateien und Hardlinks werden abgewiesen.
+- POSIX: Das direkte Datenverzeichnis muss dem aktuellen Dienstkonto gehören und Modus 0700 haben; kein übergeordnetes Verzeichnis darf gruppen- oder weltbeschreibbar sein.
+- Windows: Der Check endet absichtlich mit FAIL, solange die NTFS-ACL nicht separat als Dienstkonto geprüft wurde. Die ACL wird nicht automatisch geändert.
+- Nicht gesetzte Umgebungsvariablen ergeben WARN; es wird kein Standardpfad geraten.
+- Der Doctor öffnet keine SQLite-Verbindung, liest keine Ereignisse und ändert weder Datenbank noch Berechtigungen. Die Ausgabe enthält keine konkreten Pfade.
+
+Aufruf nach Setzen beider Pfadvariablen in der lokalen Dienstkonto-Umgebung:
+
+```sh
+python3 scripts/station_doctor.py --no-model --json
+```
+
+Der Check ist keine WAL-/Checkpoint-Konsistenzprüfung, keine Backupprüfung und keine race-freie `openat/O_NOFOLLOW`-Garantie. Er ersetzt weder die geordnete Stationssicherung noch die manuelle Windows-ACL-Prüfung. Solange PR #184 nicht gemergt ist, steht diese Erweiterung nicht in BeeKeeper3000-Main zur Verfügung.
 
 ## Was weiterhin blockiert ist
 

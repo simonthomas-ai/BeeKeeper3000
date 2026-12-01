@@ -4,50 +4,36 @@ from __future__ import annotations
 import argparse
 import os
 import sqlite3
-import stat
 from contextlib import closing
 from pathlib import Path
 
 from network.backup_permissions import assert_private_directory
+from network.backup_paths import (
+    UnsafeBackupPath,
+    reject_link_components,
+    validate_sqlite_storage,
+)
 
 
 class OutboxBackupError(RuntimeError):
     pass
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    """Return whether a path component is a symlink or, where supported, junction."""
-    try:
-        if path.is_symlink():
-            return True
-        is_junction = getattr(path, "is_junction", None)
-        return bool(is_junction()) if callable(is_junction) else False
-    except OSError as exc:
-        raise OutboxBackupError("backup path components could not be inspected") from exc
-
-
 def _reject_link_components(path: str | Path) -> Path:
-    """Return an absolute lexical path after rejecting linked path components."""
-    candidate = Path(path).expanduser()
-    absolute = Path(os.path.abspath(os.fspath(candidate)))
-    # Check before resolve(); resolve() alone follows a symlinked parent and hides it.
-    for component in (absolute, *absolute.parents):
-        if _is_link_or_junction(component):
-            raise OutboxBackupError("backup path must not traverse symbolic links or junctions")
-    return absolute
+    try:
+        return reject_link_components(path)
+    except UnsafeBackupPath as exc:
+        raise OutboxBackupError(str(exc)) from exc
 
 
 def _existing_regular_file(path: str | Path) -> Path:
-    """Resolve an existing regular file only after checking every path component."""
-    absolute = _reject_link_components(path)
+    """Validate the database and existing SQLite sidecars without following links."""
     try:
-        source = absolute.resolve(strict=True)
-        details = source.stat()
-    except OSError as exc:
+        return validate_sqlite_storage(path)
+    except FileNotFoundError as exc:
         raise OutboxBackupError("database does not exist or cannot be read") from exc
-    if not stat.S_ISREG(details.st_mode):
-        raise OutboxBackupError("outbox database is not a regular file")
-    return source
+    except UnsafeBackupPath as exc:
+        raise OutboxBackupError(str(exc)) from exc
 
 
 def _validate(path: str | Path) -> None:
@@ -93,9 +79,21 @@ def _new_destination(path: str | Path) -> Path:
     return _reject_link_components(path)
 
 
+def _destination_must_be_new(destination: Path) -> None:
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise OutboxBackupError("backup destination could not be inspected safely") from exc
+    raise OutboxBackupError("backup destination must be a new file")
+
+
 def _copy_to_new_database(source: Path, destination: Path) -> Path:
+    # Inspect before mkdir as well as after it: mkdir(exist_ok=True) follows a
+    # symlinked parent, so checking only after creation can already be too late.
+    _reject_link_components(destination.parent)
     destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Re-check after creation so a linked parent cannot redirect the backup.
     _reject_link_components(destination.parent)
     assert_private_directory(destination.parent)
     reserved = False
@@ -103,7 +101,10 @@ def _copy_to_new_database(source: Path, destination: Path) -> Path:
         descriptor = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(descriptor)
         reserved = True
-        with closing(sqlite3.connect(source, timeout=5)) as source_db, closing(
+        _existing_regular_file(source)
+        # Backups must not open the live source database for writing.
+        source_uri = source.as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(source_uri, uri=True, timeout=5)) as source_db, closing(
             sqlite3.connect(destination, timeout=5)
         ) as target_db:
             source_db.backup(target_db)
@@ -125,8 +126,9 @@ def _copy_to_new_database(source: Path, destination: Path) -> Path:
 def backup(source: str | Path, destination: str | Path) -> Path:
     src = _existing_regular_file(source)
     dst = _new_destination(destination)
-    if src == dst or dst.exists():
+    if src == dst:
         raise OutboxBackupError("backup destination must be a new file")
+    _destination_must_be_new(dst)
     _validate(src)
     return _copy_to_new_database(src, dst)
 
@@ -134,8 +136,9 @@ def backup(source: str | Path, destination: str | Path) -> Path:
 def restore(source: str | Path, destination: str | Path) -> Path:
     src = _existing_regular_file(source)
     dst = _new_destination(destination)
-    if src == dst or dst.exists():
-        raise OutboxBackupError("restore destination must be a new file")
+    if src == dst:
+        raise OutboxBackupError("backup destination must be a new file")
+    _destination_must_be_new(dst)
     _validate(src)
     return _copy_to_new_database(src, dst)
 
