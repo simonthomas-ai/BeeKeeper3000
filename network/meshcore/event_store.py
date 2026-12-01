@@ -17,6 +17,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Mapping
 
+from network.backup_paths import (
+    UnsafeBackupPath,
+    prepare_sqlite_storage,
+    reject_link_components,
+    validate_sqlite_storage,
+)
 from network.triangulation import Bearing, Estimate, triangulate
 
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
@@ -42,14 +48,25 @@ class SQLiteMeshCoreEventStore:
         if type(max_rows) is not int or not 100 <= max_rows <= 2_000_000:
             raise ValueError("max_rows must be between 100 and 2000000")
 
-        target = Path(path).expanduser().resolve()
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            target = reject_link_components(Path(path).expanduser())
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target = reject_link_components(target)
+            target = prepare_sqlite_storage(target)
+        except (OSError, TypeError, ValueError):
+            raise PermissionError("database path or SQLite sidecars are unsafe") from None
+
         self.path = str(target)
         self.retention_days = retention_days
         self.max_rows = max_rows
 
         if os.name == "posix":
-            parent = target.parent.stat()
+            try:
+                parent = target.parent.lstat()
+            except OSError:
+                raise PermissionError("database directory could not be inspected") from None
+            if not stat.S_ISDIR(parent.st_mode):
+                raise PermissionError("database parent must be a real directory")
             if parent.st_uid != os.getuid():
                 raise PermissionError("database directory must be owned by the service account")
             if stat.S_IMODE(parent.st_mode) & 0o077:
@@ -59,10 +76,19 @@ class SQLiteMeshCoreEventStore:
         self._secure_files()
 
     def _secure_files(self):
+        try:
+            validate_sqlite_storage(self.path)
+        except (OSError, UnsafeBackupPath, ValueError):
+            raise PermissionError("database path or SQLite sidecars are unsafe") from None
         if os.name != "posix":
             # Windows ACLs must be configured for the service account separately.
             return
-        for candidate in (self.path, self.path + "-wal", self.path + "-shm"):
+        for candidate in (
+            self.path,
+            self.path + "-wal",
+            self.path + "-shm",
+            self.path + "-journal",
+        ):
             try:
                 os.chmod(candidate, 0o600)
             except FileNotFoundError:
@@ -70,6 +96,10 @@ class SQLiteMeshCoreEventStore:
 
     @contextmanager
     def _db(self):
+        try:
+            validate_sqlite_storage(self.path, allow_missing=True)
+        except (OSError, UnsafeBackupPath, ValueError):
+            raise PermissionError("database path or SQLite sidecars are unsafe") from None
         db = sqlite3.connect(self.path, timeout=5)
         try:
             self._secure_files()
