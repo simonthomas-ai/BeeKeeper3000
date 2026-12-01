@@ -114,6 +114,19 @@ class MeshCorePersistentStoreTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.db_path)).st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(os.stat(self.db_path).st_mode), 0o600)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory permission semantics required")
+    def test_rejects_insecure_parent_before_creating_database(self):
+        parent = os.path.join(self.tmp.name, "shared-parent")
+        os.mkdir(parent, 0o755)
+        os.chmod(parent, 0o755)
+        database = os.path.join(parent, "events.sqlite3")
+
+        with self.assertRaises(PermissionError):
+            SQLiteMeshCoreEventStore(database, retention_days=30, max_rows=1000)
+
+        self.assertFalse(os.path.exists(database))
+        self.assertEqual(stat.S_IMODE(os.stat(parent).st_mode), 0o755)
+
     @unittest.skipUnless(os.name == "posix", "POSIX symlink semantics required")
     def test_rejects_symlink_database_before_sqlite_open(self):
         link_path = self.db_path + ".link"
