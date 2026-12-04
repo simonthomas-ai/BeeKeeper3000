@@ -144,6 +144,26 @@ class RuntimeTests(unittest.TestCase):
                     client=OfflineClient(), station_id="station-01", source="0",
                 )
 
+    def test_shadow_stats_print_totals_only_and_require_shadow(self):
+        class Detector(ExperimentalDetector):
+            def detect(self, frame):
+                return [Detection("vvel", 0.9), Detection("vvel", 0.8), Detection("amel", 0.9)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            box = SQLiteOutbox(str(Path(tmp) / "outbox.sqlite3"))
+            options = dict(detector=Detector(), outbox=box, client=OfflineClient(),
+                           station_id="station-01", source="0")
+            runtime = LocalCameraRuntime(**options, shadow_mode=True, shadow_stats=True)
+            with patch("builtins.print") as printed:
+                runtime.process_frame(object())
+                printed.assert_not_called()
+                runtime.print_shadow_stats()
+            self.assertEqual(printed.call_args.args[0],
+                             "SHADOW (unvalidated) frames=1 candidates: amel=1, vvel=2")
+            self.assertEqual(box.pending(10), [])
+            with self.assertRaisesRegex(CameraRuntimeError, "--shadow"):
+                LocalCameraRuntime(**options, shadow_stats=True)
+
     def test_shadow_mode_discards_detections_without_queueing_events(self):
         with tempfile.TemporaryDirectory() as tmp:
             box = SQLiteOutbox(str(Path(tmp) / "outbox.sqlite3"))

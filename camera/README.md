@@ -41,6 +41,10 @@ Für Graphen mit Ausgabe `[1, 4+C, N]` (Mitte x/y, Breite, Höhe in Eingabepixel
 
 Datenfluss und Risiko: keine neuen Abhängigkeiten, kein Netzwerk, keine zusätzlich gespeicherten Daten. Es gilt weiterhin ausschließlich Shadow-Modus. Der Adapter ist kein Nachweis für Rechte oder Erkennungsgüte. Test: `python -m unittest discover -s camera -p 'test_*.py'`. Rückbau: den Commit zurücknehmen.
 
+### Zähler im Shadow-Feldtest
+
+`--shadow --shadow-stats` (Windows: `-Shadow -ShadowStats`) gibt etwa einmal pro Minute und beim Beenden mit Strg+C die Zahl geprüfter Bilder und der Kandidaten je Klasse auf der Konsole aus. Gezählt wird je Bild, nicht je Tier. Das Programm speichert und sendet davon nichts; ein Dienstprotokoll (z. B. journald) kann die Konsolenzeilen aber aufbewahren. Die Zahlen sind ungeprüft und kein Alarm. Rückbau: Schalter weglassen.
+
 ## Installation (Python 3.11 oder neuer)
 Im Hauptverzeichnis von BeeKeeper3000 unter Windows:
 
