@@ -35,6 +35,12 @@ Der Inspektor lädt den Graphen mit ONNX Runtime CPU und gibt Dateigröße, SHA-
 
 **Datenfluss und Rückbau:** Der Inspektor liest nur die lokale Modelldatei und erzeugt JSON auf stdout; er schreibt keine Datei, öffnet keine Kamera und nutzt kein Netzwerk. ONNX-Dateien sind dennoch nicht vertrauenswürdig: nur geprüfte lokale Herkunft inspizieren, da der Runtime-Parser den Graphen lädt. Shadow-Erkennung hält Frames im RAM und verwirft alle Kandidaten vor Outbox/API; bereits vorhandene Outbox-Einträge werden dabei nicht versendet. Für den Rückbau Kamera stoppen und das lokale Manifest/Modell entfernen; es gibt keine Datenbankschema- oder Serviceänderung. Es wurden keine Abhängigkeiten ergänzt: ONNX Runtime `1.32.0` (MIT) und OpenCV `4.14.0.94` (Apache-2.0) sind die vorhandenen optionalen Pins aus `camera/requirements.txt`.
 
+### Rohe YOLOv8-Ausgabe (`xywh_pixels_raw_yolov8`)
+
+Für Graphen mit Ausgabe `[1, 4+C, N]` (Mitte x/y, Breite, Höhe in Eingabepixeln, danach C Wahrscheinlichkeiten). Im Manifest: `"outputs": {"detections": "output0", "box_format": "xywh_pixels_raw_yolov8", "nms_iou": 0.45}` und **alle** Klassen lückenlos ab 0. Schwellen gelten je Klasse; die NMS arbeitet je Klasse, daher kann dasselbe Tier Kandidaten in zwei Klassen erzeugen. Grenzen: 1.000 Kandidaten vor und 100 nach der NMS.
+
+Datenfluss und Risiko: keine neuen Abhängigkeiten, kein Netzwerk, keine zusätzlich gespeicherten Daten. Es gilt weiterhin ausschließlich Shadow-Modus. Der Adapter ist kein Nachweis für Rechte oder Erkennungsgüte. Test: `python -m unittest discover -s camera -p 'test_*.py'`. Rückbau: den Commit zurücknehmen.
+
 ## Installation (Python 3.11 oder neuer)
 Im Hauptverzeichnis von BeeKeeper3000 unter Windows:
 

@@ -127,6 +127,7 @@ class ModelManifest:
     class_ids_output: str | None
     detections_output: str | None
     classes: dict[int, ModelClass]
+    nms_iou: float | None = None
 
 
 
@@ -565,6 +566,7 @@ def load_manifest(path: str | Path, *, verify_model: bool = True) -> ModelManife
         raise ModelManifestError("resize_mode must be stretch or letterbox")
     box_format = outputs.get("box_format")
     boxes_output = scores_output = class_ids_output = detections_output = None
+    nms_iou = None
     if box_format == "xyxy_normalized_post_nms":
         output_names = [outputs.get("boxes"), outputs.get("scores"), outputs.get("class_ids")]
         if any(not isinstance(item, str) or not item.strip() for item in output_names) or len(set(output_names)) != 3:
@@ -574,6 +576,13 @@ def load_manifest(path: str | Path, *, verify_model: bool = True) -> ModelManife
         detections_output = outputs.get("detections")
         if not isinstance(detections_output, str) or not detections_output.strip():
             raise ModelManifestError("detections output name is required for matrix6 format")
+    elif box_format == "xywh_pixels_raw_yolov8":
+        detections_output = outputs.get("detections")
+        if not isinstance(detections_output, str) or not detections_output.strip():
+            raise ModelManifestError("detections output name is required for raw YOLOv8 format")
+        nms_iou = outputs.get("nms_iou")
+        if type(nms_iou) not in (int, float) or not 0 < nms_iou < 1:
+            raise ModelManifestError("raw YOLOv8 format requires nms_iou between 0 and 1")
     else:
         raise ModelManifestError("unsupported output box format")
 
@@ -603,6 +612,8 @@ def load_manifest(path: str | Path, *, verify_model: bool = True) -> ModelManife
         if type(prey) is not bool:
             raise ModelManifestError("prey_detected must be boolean")
         classes[cid] = ModelClass(label.strip(), float(threshold), prey)
+    if box_format == "xywh_pixels_raw_yolov8" and set(classes) != set(range(len(classes))):
+        raise ModelManifestError("raw YOLOv8 format requires every class id from 0 without gaps")
 
     return ModelManifest(
         path=manifest_path,
@@ -631,4 +642,5 @@ def load_manifest(path: str | Path, *, verify_model: bool = True) -> ModelManife
         class_ids_output=class_ids_output,
         detections_output=detections_output,
         classes=classes,
+        nms_iou=None if nms_iou is None else float(nms_iou),
     )

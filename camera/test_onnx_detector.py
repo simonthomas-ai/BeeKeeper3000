@@ -132,6 +132,49 @@ class OnnxDetectorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             detector.detect(np.zeros((10, 10), dtype=np.uint8))
 
+    def make_raw(self, rows):
+        tensor = np.zeros((1, 9, 20), dtype=np.float32)
+        for index, (box, class_id, score) in enumerate(rows):
+            tensor[0, :4, index] = box
+            tensor[0, 4 + class_id, index] = score
+        detector, _ = self.make_detector({"output0": tensor}, matrix=True)
+        detector.manifest.box_format = "xywh_pixels_raw_yolov8"
+        detector.manifest.nms_iou = 0.45
+        detector.manifest.classes = {
+            i: ModelClass(name, 0.5, False)
+            for i, name in enumerate(("amel", "vcra", "vespsp", "vvel", "vzon"))
+        }
+        return detector, tensor
+
+    def detect_raw(self, rows):
+        return self.make_raw(rows)[0].detect(np.zeros((100, 100, 3), dtype=np.uint8))
+
+    def test_raw_yolov8_maps_class_three_to_velutina_not_class_zero(self):
+        result = self.detect_raw([((100, 100, 40, 40), 3, 0.9), ((400, 400, 40, 40), 0, 0.8)])
+        self.assertEqual([d.species for d in result], ["vvel", "amel"])
+
+    def test_raw_yolov8_nms_is_class_aware_and_applies_threshold(self):
+        result = self.detect_raw([
+            ((100, 100, 40, 40), 3, 0.9),
+            ((101, 101, 40, 40), 3, 0.8),
+            ((100, 100, 40, 40), 1, 0.7),
+            ((300, 300, 40, 40), 3, 0.4),
+            ((900, 900, 10, 10), 3, 0.9),
+        ])
+        self.assertEqual([d.species for d in result], ["vvel", "vcra"])
+
+    def test_raw_yolov8_rejects_wrong_class_count_and_bad_values(self):
+        frame = np.zeros((100, 100, 3), dtype=np.uint8)
+        detector, tensor = self.make_raw([])
+        del detector.manifest.classes[4]
+        with self.assertRaisesRegex(DetectorError, "must have shape"):
+            detector.detect(frame)
+        for bad in (np.nan, 1.5):
+            detector, tensor = self.make_raw([])
+            tensor[0, 4, 0] = bad
+            with self.assertRaises(DetectorError):
+                detector.detect(frame)
+
 
 if __name__ == "__main__":
     unittest.main()
