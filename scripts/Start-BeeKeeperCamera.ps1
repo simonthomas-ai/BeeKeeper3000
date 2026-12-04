@@ -10,7 +10,8 @@ param(
     [ValidateRange(0.1,15)][double]$MaxFps = 5,
     [ValidateRange(0,86400)][double]$CooldownSeconds = 30,
     [ValidateRange(1,8)][int]$OnnxThreads = 2,
-    [switch]$Shadow
+    [switch]$Shadow,
+    [switch]$ShadowStats
 )
 
 Set-StrictMode -Version Latest
@@ -78,6 +79,7 @@ try {
         }
         $runtimeArgs = @("-m", "camera.runtime")
         if ($Shadow) { $runtimeArgs += "--shadow" }
+        if ($ShadowStats) { $runtimeArgs += "--shadow-stats" }
         & $pythonPath @runtimeArgs
         if ($LASTEXITCODE -ne 0) { throw "Camera runtime exited with code $LASTEXITCODE." }
     } finally {

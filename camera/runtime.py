@@ -1,6 +1,7 @@
 """Reconnect-safe local capture, metadata outbox and loopback API delivery."""
 from __future__ import annotations
 
+from collections import Counter
 import os
 import sys
 import time
@@ -74,7 +75,8 @@ def _capture_source(value: str):
 class LocalCameraRuntime:
     def __init__(self, *, detector, outbox, client, station_id: str, source: str,
                  max_fps: float = 5.0, cooldown_seconds: float = 30.0,
-                 reconnect_max_seconds: float = 30.0, shadow_mode: bool = False):
+                 reconnect_max_seconds: float = 30.0, shadow_mode: bool = False,
+                 shadow_stats: bool = False, stats_interval_seconds: float = 60.0):
         if not 0.1 <= float(max_fps) <= 15.0:
             raise ValueError("max_fps must be between 0.1 and 15")
         if not 0 <= float(cooldown_seconds) <= 86400:
@@ -96,6 +98,13 @@ class LocalCameraRuntime:
                 )
             if not shadow_mode:
                 raise CameraRuntimeError("experimental models require explicit --shadow mode")
+        if shadow_stats and not shadow_mode:
+            raise ValueError("shadow_stats requires shadow_mode")
+        self.shadow_stats = shadow_stats
+        self.stats_interval = float(stats_interval_seconds)
+        self.stats_frames = 0
+        self.stats_counts = Counter()
+        self.stats_since = time.monotonic()
         self.detector, self.outbox, self.client = detector, outbox, client
         self.station_id, self.source = station_id, source
         self.frame_interval = 1.0 / float(max_fps)
@@ -108,6 +117,11 @@ class LocalCameraRuntime:
             raise CameraRuntimeError("drain-only runtime cannot process camera frames")
         detections = self.detector.detect(frame)
         if self.shadow_mode:
+            if self.shadow_stats:
+                self.stats_frames += 1
+                self.stats_counts.update(item.species for item in detections)
+                if time.monotonic() - self.stats_since >= self.stats_interval:
+                    self.print_shadow_stats()
             return len(detections)
         queued = 0
         for detection in detections:
@@ -119,6 +133,16 @@ class LocalCameraRuntime:
             ):
                 queued += 1
         return queued
+
+    def print_shadow_stats(self) -> None:
+        """Console-only totals: no images, boxes, timestamps per detection or files."""
+        if not self.shadow_stats or not self.stats_frames:
+            return
+        totals = ", ".join(f"{label}={count}" for label, count in sorted(self.stats_counts.items()))
+        print(f"SHADOW (unvalidated) frames={self.stats_frames} candidates: {totals or 'none'}", flush=True)
+        self.stats_frames = 0
+        self.stats_counts.clear()
+        self.stats_since = time.monotonic()
 
     def drain_outbox(self, limit: int = 50) -> int:
         if self.shadow_mode:
@@ -172,6 +196,7 @@ class LocalCameraRuntime:
                     if elapsed < self.frame_interval:
                         time.sleep(self.frame_interval - elapsed)
             except KeyboardInterrupt:
+                self.print_shadow_stats()
                 print("Camera runtime stopped by operator.", flush=True)
                 return
             except OutboxFull:
@@ -201,6 +226,11 @@ def main() -> int:
         action="store_true",
         help="run inference locally but never queue or send detections",
     )
+    parser.add_argument(
+        "--shadow-stats",
+        action="store_true",
+        help="with --shadow: print candidate totals per class to the console once a minute",
+    )
     args = parser.parse_args()
     api_key = os.environ.get("HORNET3000_API_KEY", "")
     if not args.manifest or not args.source or not args.station_id or not api_key:
@@ -212,7 +242,7 @@ def main() -> int:
         runtime = LocalCameraRuntime(
             detector=detector, outbox=outbox, client=client, station_id=args.station_id,
             source=args.source, max_fps=args.max_fps, cooldown_seconds=args.cooldown,
-            shadow_mode=args.shadow,
+            shadow_mode=args.shadow, shadow_stats=args.shadow_stats,
         )
         runtime.run_forever()
         return 0
