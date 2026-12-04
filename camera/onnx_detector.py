@@ -136,6 +136,38 @@ class OnnxDetector:
         return [(*(float(v) for v in xyxy[i]), float(best[i]), float(labels[i])) for i in selected]
 
     def detect(self, frame) -> list[Detection]:
+        return [
+            Detection(mapped.label, confidence, mapped.prey_detected)
+            for _, _, confidence, mapped in self._accepted(frame)
+        ]
+
+    def detect_boxes(self, frame) -> list[tuple[int, float, tuple[float, float, float, float]]]:
+        """Offline evaluation only: (class_id, confidence, xyxy in frame pixels)."""
+        accepted = self._accepted(frame)
+        manifest = self.manifest
+        frame_h, frame_w = frame.shape[:2]
+        normalized = manifest.box_format == "xyxy_normalized_post_nms"
+        if manifest.resize_mode == "stretch":
+            scale_x, scale_y = manifest.width / frame_w, manifest.height / frame_h
+            offset_x = offset_y = 0
+        else:
+            ratio = min(manifest.width / frame_w, manifest.height / frame_h)
+            new_w = max(1, min(manifest.width, int(round(frame_w * ratio))))
+            new_h = max(1, min(manifest.height, int(round(frame_h * ratio))))
+            scale_x, scale_y = new_w / frame_w, new_h / frame_h
+            offset_x, offset_y = (manifest.width - new_w) // 2, (manifest.height - new_h) // 2
+        results = []
+        for class_id, box, confidence, _ in accepted:
+            if normalized:
+                box = (box[0] * manifest.width, box[1] * manifest.height,
+                       box[2] * manifest.width, box[3] * manifest.height)
+            x1, x2 = (min(max((v - offset_x) / scale_x, 0.0), float(frame_w)) for v in (box[0], box[2]))
+            y1, y2 = (min(max((v - offset_y) / scale_y, 0.0), float(frame_h)) for v in (box[1], box[3]))
+            if x2 > x1 and y2 > y1:
+                results.append((class_id, confidence, (x1, y1, x2, y2)))
+        return results
+
+    def _accepted(self, frame):
         np, manifest = self.np, self.manifest
         tensor = self._preprocess(frame)
         try:
@@ -198,5 +230,5 @@ class OnnxDetector:
                 valid_box = 0.0 <= x1 < x2 <= 1.0 and 0.0 <= y1 < y2 <= 1.0
             if not valid_box:
                 continue
-            detections.append(Detection(mapped.label, confidence, mapped.prey_detected))
+            detections.append((int(class_id), (x1, y1, x2, y2), confidence, mapped))
         return detections
