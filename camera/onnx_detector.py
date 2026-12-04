@@ -1,7 +1,8 @@
-"""CPU ONNX detector for explicit, versioned post-NMS output contracts.
+"""CPU ONNX detector for explicit, versioned output contracts.
 
 Supports either normalized xyxy + separate scores/class IDs, or Ultralytics
-post-NMS matrix6 output: pixel xyxy, score, class_id. Raw frames stay in RAM.
+post-NMS matrix6 output: pixel xyxy, score, class_id, or raw YOLOv8 output
+that is filtered with NMS here. Raw frames stay in RAM.
 """
 from __future__ import annotations
 
@@ -14,6 +15,19 @@ from .model_artifacts import ModelArtifactError, read_model_artifact
 
 class DetectorError(RuntimeError):
     pass
+
+
+MAX_RAW_ANCHORS = 100_000
+MAX_NMS_CANDIDATES = 1_000
+MAX_RAW_DETECTIONS = 100
+
+
+def _iou(a, b) -> float:
+    width = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    height = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = width * height
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
 
 
 class OnnxDetector:
@@ -84,6 +98,43 @@ class OnnxDetector:
         tensor = np.asarray(rgb, dtype=np.float32) / np.float32(255.0)
         return np.transpose(tensor, (2, 0, 1))[None, ...]
 
+    def _decode_raw_yolov8(self, raw):
+        """Decode [1, 4+C, N] (cx, cy, w, h in input pixels, C class scores).
+
+        Applies per-class thresholds, then greedy class-aware NMS. Returns
+        (x1, y1, x2, y2, score, class_id) tuples clipped to the model input.
+        """
+        np, manifest = self.np, self.manifest
+        tensor = np.asarray(raw)
+        channels = 4 + len(manifest.classes)
+        if (tensor.ndim != 3 or tensor.shape[0] != 1 or tensor.shape[1] != channels
+                or not 1 <= tensor.shape[2] <= MAX_RAW_ANCHORS):
+            raise DetectorError(f"raw YOLOv8 output must have shape [1,{channels},N]")
+        if not np.isfinite(tensor).all():
+            raise DetectorError("raw YOLOv8 output contains non-finite values")
+        boxes, scores = tensor[0, :4].T.astype(np.float64), tensor[0, 4:].T
+        if scores.min() < 0.0 or scores.max() > 1.0:
+            raise DetectorError("raw YOLOv8 class scores must be probabilities in 0..1")
+        labels = scores.argmax(axis=1)
+        best = scores[np.arange(len(labels)), labels]
+        thresholds = np.asarray([manifest.classes[i].threshold for i in range(len(manifest.classes))])
+        keep = (best >= thresholds[labels]) & (boxes[:, 2] > 0) & (boxes[:, 3] > 0)
+        order = np.flatnonzero(keep)
+        order = order[np.argsort(-best[order], kind="stable")][:MAX_NMS_CANDIDATES]
+        half = boxes[:, 2:] / 2
+        xyxy = np.concatenate([boxes[:, :2] - half, boxes[:, :2] + half], axis=1)
+        xyxy[:, [0, 2]] = xyxy[:, [0, 2]].clip(0, manifest.width)
+        xyxy[:, [1, 3]] = xyxy[:, [1, 3]].clip(0, manifest.height)
+        order = [i for i in order if xyxy[i, 2] > xyxy[i, 0] and xyxy[i, 3] > xyxy[i, 1]]
+        selected = []
+        for i in order:
+            if any(labels[i] == labels[j] and _iou(xyxy[i], xyxy[j]) > manifest.nms_iou for j in selected):
+                continue
+            selected.append(i)
+            if len(selected) >= MAX_RAW_DETECTIONS:
+                break
+        return [(*(float(v) for v in xyxy[i]), float(best[i]), float(labels[i])) for i in selected]
+
     def detect(self, frame) -> list[Detection]:
         np, manifest = self.np, self.manifest
         tensor = self._preprocess(frame)
@@ -100,7 +151,9 @@ class OnnxDetector:
         except Exception as exc:
             raise DetectorError("ONNX inference failed") from exc
 
-        if manifest.detections_output:
+        if manifest.box_format == "xywh_pixels_raw_yolov8":
+            candidates = self._decode_raw_yolov8(raw)
+        elif manifest.detections_output:
             rows = np.asarray(raw).squeeze()
             if rows.size == 0:
                 return []
@@ -139,7 +192,7 @@ class OnnxDetector:
             mapped = manifest.classes.get(int(class_id))
             if mapped is None or not 0.0 <= confidence <= 1.0 or confidence < mapped.threshold:
                 continue
-            if manifest.box_format == "xyxy_pixels_nms_matrix6":
+            if manifest.box_format in ("xyxy_pixels_nms_matrix6", "xywh_pixels_raw_yolov8"):
                 valid_box = 0.0 <= x1 < x2 <= manifest.width and 0.0 <= y1 < y2 <= manifest.height
             else:
                 valid_box = 0.0 <= x1 < x2 <= 1.0 and 0.0 <= y1 < y2 <= 1.0

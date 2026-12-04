@@ -55,6 +55,23 @@ class ManifestTests(unittest.TestCase):
         return target
 
 
+    def test_raw_yolov8_contract_requires_iou_and_gapless_classes(self):
+        def row(cid):
+            return {"id": cid, "label": f"class_{cid}", "threshold": 0.8, "prey_detected": False}
+
+        good = {"detections": "output0", "box_format": "xywh_pixels_raw_yolov8", "nms_iou": 0.45}
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = load_manifest(self.make(tmp, outputs=good, classes=[row(0), row(1)]))
+            self.assertEqual(manifest.nms_iou, 0.45)
+        for changes in (
+            {"outputs": {**good, "nms_iou": 1}, "classes": [row(0)]},
+            {"outputs": {k: v for k, v in good.items() if k != "nms_iou"}, "classes": [row(0)]},
+            {"outputs": good, "classes": [row(0), row(3)]},
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ModelManifestError):
+                    load_manifest(self.make(tmp, **changes))
+
     def default_provenance_row(self):
         return {
             "image": "images/sample.jpg",
