@@ -1,5 +1,5 @@
 # Optional local classifier training only; never install on a camera station.
 # SPDX: PyTorch has a composite package license expression; review its release metadata and third-party notices. Pillow MIT-CMU; ONNX Apache-2.0.
-torch==2.15.0
+torch==2.16.0
 Pillow==13.0.0
 onnx==1.23.2
